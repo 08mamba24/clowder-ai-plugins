@@ -80,6 +80,7 @@ export function galleryImages(b: Readonly<Record<string, unknown>>): MessageBloc
 export function workMediaKindOf(mime: unknown, fallbackType?: unknown): WorkMediaKind {
   const m = typeof mime === 'string' ? mime.trim().toLowerCase() : '';
   if (m === 'text/html' || m.startsWith('text/html;')) return 'html';
+  if (m.startsWith('text/')) return 'document';
   if (m.startsWith('video/')) return 'video';
   if (m.startsWith('image/')) return 'image';
   const t = typeof fallbackType === 'string' ? fallbackType.trim().toLowerCase() : '';

@@ -908,7 +908,7 @@ final class ConversationStore: TodoMentionReplySender {
             persistFiles()
         }
         if draftSync.quote == nil, let returnedQuote = message.quote {
-            draftSync.setQuote(DraftQuote(messageId: returnedQuote.messageId, text: returnedQuote.text, senderCatId: returnedQuote.senderCatId))
+            draftSync.setQuote(DraftQuote(messageId: returnedQuote.messageId, text: returnedQuote.text, senderCatId: returnedQuote.senderCatId, range: returnedQuote.range))
             persistPendingDraft()
         }
         if message.text.isEmpty {
@@ -932,8 +932,18 @@ final class ConversationStore: TodoMentionReplySender {
     }
 
     /// Quotes part or all of a message in this conversation into the composer's grey quote bar.
-    func quoteMessage(_ message: Message, excerpt: String) {
-        let trimmed = excerpt.trimmingCharacters(in: .whitespacesAndNewlines)
+    func quoteMessage(_ message: Message, excerpt: QuoteSelection) {
+        let trimmed = excerpt.text
+        let range: NSRange?
+        if let index = excerpt.earlierIndex {
+            if let starts = message.bodyPositions?.earlier, starts.indices.contains(index), message.earlier.indices.contains(index) {
+                range = excerpt.inParent(NSRange(location: starts[index], length: message.earlier[index].text.utf16.count)).range
+            } else {
+                range = nil
+            }
+        } else {
+            range = excerpt.inBody(message.bodyPositions?.final).range
+        }
         guard !trimmed.isEmpty else { return }
         let authorName: String? = switch message.author.kind {
         case .user: "你"
@@ -944,7 +954,7 @@ final class ConversationStore: TodoMentionReplySender {
             messageId: message.id,
             text: SendLimits.truncateQuoteUTF16(trimmed),
             authorName: authorName,
-            senderCatId: message.author.catId
+            senderCatId: message.author.catId, range: range
         ))
     }
 

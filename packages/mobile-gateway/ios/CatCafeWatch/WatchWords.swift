@@ -70,6 +70,14 @@ struct WatchMarkdown: View {
                     .padding(.leading, CGFloat(depth) * 8)
                 case .quote(let words): Text(Self.inline(words)).foregroundStyle(WatchPalette.muted)
                 case .code(_, let code): Text(code).font(.system(.footnote, design: .monospaced))
+                case .table(let table):
+                    ForEach(table.rows.indices, id: \.self) { index in
+                        VStack(alignment: .leading) {
+                            ForEach(table.headers.indices, id: \.self) { column in
+                                Text(Self.inline("**\(table.headers[column])**  \(table.rows[index][column])"))
+                            }
+                        }
+                    }
                 case .rule: Divider()
                 }
             }

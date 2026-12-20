@@ -41,6 +41,24 @@ public struct MobileCopyEntry: Sendable, Hashable {
 public enum MobileOnlyCopy {
     public static let allEntries: [MobileCopyEntry] = [
         MobileCopyEntry(
+            key: "mobile.listen.unreachable", platform: .ios,
+            scene: "Phone lost the connection to the Mac during playback",
+            reason: "The paired Mac supplies speech even when the phone is outside the local network.",
+            zh: "家里的 Mac 没连上，现在听不了", en: "Cannot reach your Mac for playback"
+        ),
+        MobileCopyEntry(
+            key: "mobile.listen.save", platform: .ios,
+            scene: "The phone could not sync the playhead to the paired Mac",
+            reason: "The paired Mac supplies speech even when the phone is outside the local network.",
+            zh: "收听进度没能同步，连上后重试", en: "Couldn’t sync playback. Retry when connected."
+        ),
+        MobileCopyEntry(
+            key: "mobile.inbox.arrival", platform: .ios,
+            scene: "Foreground banner while reading a conversation",
+            reason: "The phone has no persistent sidebar alongside a conversation.",
+            zh: "%@ 找你：%@", en: "%@ needs you: %@"
+        ),
+        MobileCopyEntry(
             key: "mobile.home.snoozeWaitingPreview",
             platform: .ios,
             scene: "One-tap action for all items in the compact Home waiting preview",

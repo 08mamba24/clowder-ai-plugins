@@ -149,6 +149,7 @@ export interface FakeState {
   /** Optional hook awaited before sending a proposal GET response (lets tests delay an earlier pending read). */
   onProposalRead?: (proposalId: string) => Promise<void> | void;
   /** To-do Batch 1 mock handler for allowlisted attention / hub / shell-copy / producer endpoints. */
+  speechStream?: (body: unknown, req: IncomingMessage, res: ServerResponse) => void;
   todoRoute?: (req: {
     method: string;
     path: string;
@@ -1035,6 +1036,9 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       if (statusOverride && statusOverride !== 200) return json(res, statusOverride, { error: 'Proposal read failed' });
       if (!snapshot) return json(res, 404, { error: 'Proposal not found' });
       return json(res, 200, { proposal: snapshot });
+    }
+    if (path === '/api/tts/listen/stream' && req.method === 'POST' && state.speechStream) {
+      return state.speechStream(await read(req), req, res);
     }
     if (state.todoRoute) {
       const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await read(req);

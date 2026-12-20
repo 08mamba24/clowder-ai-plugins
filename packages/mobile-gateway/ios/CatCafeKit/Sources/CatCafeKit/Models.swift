@@ -1061,6 +1061,7 @@ public struct Message: Codable, Hashable, Sendable, Identifiable {
     public var earlier: [EarlierPart]
     /// Cat replies only: `text` split into paragraphs for the lead presentation (empty for
     /// other authors, and on events from gateways older than the lead presentation).
+    public var bodyPositions: ReplyPositions?
     public var bubbles: [String]
     /// Cat replies only: what the cat did on the way, or `nil` when it had no earlier parts
     /// and no tool calls (and on older events).
@@ -1082,7 +1083,7 @@ public struct Message: Codable, Hashable, Sendable, Identifiable {
         self.process = process
     }
 
-    enum CodingKeys: String, CodingKey { case id, clientId, conversationId, author, text, at, quote, blocks, earlier, bubbles, process }
+    enum CodingKeys: String, CodingKey { case id, clientId, conversationId, author, text, at, quote, blocks, earlier, bubbles, process, bodyPositions }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -1095,6 +1096,7 @@ public struct Message: Codable, Hashable, Sendable, Identifiable {
         quote = try c.decodeIfPresent(Quote.self, forKey: .quote)
         blocks = try c.decodeIfPresent([MessageBlock].self, forKey: .blocks) ?? []
         earlier = try c.decodeIfPresent([EarlierPart].self, forKey: .earlier) ?? []
+        bodyPositions = try c.decodeIfPresent(ReplyPositions.self, forKey: .bodyPositions)
         bubbles = try c.decodeIfPresent([String].self, forKey: .bubbles) ?? []
         process = try c.decodeIfPresent(ProcessSummary.self, forKey: .process)
     }
@@ -1245,7 +1247,16 @@ public struct OutgoingQuote: Codable, Hashable, Sendable {
     public var text: String
     public var senderCatId: String?
 
-    public init(messageId: String, text: String, senderCatId: String? = nil) {
+    public var selectionStart: Int?
+    public var selectionEnd: Int?
+    public var range: NSRange? {
+        guard let lo = selectionStart, let hi = selectionEnd, hi > lo else { return nil }
+        return NSRange(location: lo, length: hi - lo)
+    }
+
+    public init(messageId: String, text: String, senderCatId: String? = nil, range: NSRange? = nil) {
+        selectionStart = range?.location
+        selectionEnd = range?.upperBound
         self.messageId = messageId
         self.text = text
         self.senderCatId = senderCatId
@@ -1545,12 +1556,16 @@ public enum WorkMediaKind: String, Codable, Hashable, Sendable {
     case html
     case image
     case video
+    case document
+    case source
 
     public var copyKey: String {
         switch self {
         case .html: WorksFilter.html.copyKey
         case .image: WorksFilter.image.copyKey
         case .video: WorksFilter.video.copyKey
+        case .document: WorksFilter.document.copyKey
+        case .source: "worksPanelCopy.filters.codepr"
         }
     }
 
@@ -1563,6 +1578,7 @@ public enum WorkMediaKind: String, Codable, Hashable, Sendable {
 public enum WorksFilter: String, Codable, Hashable, Sendable, CaseIterable, Identifiable {
     case recent
     case placed
+    case document
     case html
     case image
     case video
@@ -1574,6 +1590,7 @@ public enum WorksFilter: String, Codable, Hashable, Sendable, CaseIterable, Iden
         switch self {
         case .recent: "worksPanelCopy.filters.all"
         case .placed: "worksPanelCopy.onHome"
+        case .document: "worksPanelCopy.filters.file"
         case .html: "worksPanelCopy.filters.widget"
         case .image: "worksPanelCopy.filters.image"
         case .video: "worksPanelCopy.filters.video"
@@ -1637,6 +1654,8 @@ public struct WorkSummary: Codable, Hashable, Sendable, Identifiable {
 
 public struct WorksPage: Codable, Hashable, Sendable {
     public var works: [WorkSummary]
+    public var total: Int?
+    public var incompleteSources: Bool?
     public var nextCursor: String?
     public var complete: Bool
 
@@ -1646,11 +1665,13 @@ public struct WorksPage: Codable, Hashable, Sendable {
         self.complete = complete
     }
 
-    enum CodingKeys: String, CodingKey { case works, nextCursor, complete }
+    enum CodingKeys: String, CodingKey { case works, total, nextCursor, complete, incompleteSources }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         works = try c.decodeIfPresent([WorkSummary].self, forKey: .works) ?? []
+        total = try c.decodeIfPresent(Int.self, forKey: .total)
+        incompleteSources = try c.decodeIfPresent(Bool.self, forKey: .incompleteSources)
         nextCursor = try c.decodeIfPresent(String.self, forKey: .nextCursor)
         complete = try c.decodeIfPresent(Bool.self, forKey: .complete) ?? (nextCursor == nil)
     }

@@ -26,6 +26,7 @@ import { createHomeRoutes } from './home-routes.js';
 import { createHomeSettingsRoutes } from './home-settings-routes.js';
 import { serveMedia } from './media.js';
 import { createTasksRoutes } from './tasks-routes.js';
+import { serveSpeech } from './speech.js';
 import { createTodoRoutes } from './todo-routes.js';
 import { createWorksRoutes } from './works-routes.js';
 import {
@@ -701,6 +702,9 @@ export function createRoutes(s: RouteServices) {
     if (method === 'POST' && path === '/v1/pair') return pair(req, res);
 
     const device = await requireDevice(req);
+    if (path.startsWith('/v1/speech/')) {
+      return serveSpeech(s, req, res, path, device, () => requireNotRevoked(device));
+    }
     if (method === 'POST' && path === '/v1/devices/watch') return pairWatch(device, req, res);
     if (method === 'GET' && path === '/v1/events') {
       const last = req.headers['last-event-id'];

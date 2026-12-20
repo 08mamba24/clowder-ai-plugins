@@ -90,7 +90,10 @@ final class AppModel {
     var showStale = false { didSet { updateSheetFlag() } }
     var showQuiet = false { didSet { updateSheetFlag() } }
     var showTodo = false { didSet { updateSheetFlag() } }
+    var showWorkInbox = false
+    var inboxTarget: String?
     let todo = TodoStore()
+    let listening = ListeningPlayer()
     /// Screen 8 full-screen work viewer; closing returns to the exact screen that opened it.
     var presentedWork: PresentedWork? {
         didSet {
@@ -308,6 +311,9 @@ final class AppModel {
         showStale = false
         showQuiet = false
         showTodo = false
+        inboxTarget = nil
+        showWorkInbox = false
+        listening.stop()
         todo.reset()
         presentedWork = nil
         workChatConversationId = nil
@@ -930,6 +936,10 @@ final class AppModel {
     }
 
     func openWork(_ summary: WorkSummary) {
+        if summary.kind == .source {
+            open(conversationId: summary.threadId, title: summary.threadTitle, focusMessageId: summary.sourceMessageId)
+            return
+        }
         drawerOpen = false
         workChatConversationId = nil
         presentedWork = PresentedWork(

@@ -1199,6 +1199,7 @@ struct TodoRoundCardView: View {
     let items: [OwnerAttentionItem]
     let onOpenThread: (String, String?) -> Void
 
+    var focusId: String? = nil
     @State private var expandedCardIds: Set<String> = []
 
     private var todo: TodoStore { app.todo }
@@ -1293,6 +1294,10 @@ struct TodoRoundCardView: View {
                     }
                     .padding(10)
                     .background(Palette.surface1, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .id(item.id)
+                    .onChange(of: focusId, initial: true) { _, target in
+                        if target == item.id { expandedCardIds.insert(item.id) }
+                    }
                 }
             }
 

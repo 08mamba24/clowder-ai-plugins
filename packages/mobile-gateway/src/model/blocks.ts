@@ -80,6 +80,10 @@ export function mapBlock(raw: unknown, resolutions?: ProposalResolutionLookup): 
       ...(resolution ? { resolution } : {}),
     };
   }
+  if (kind === 'file') {
+    const name = text(b.fileName) ?? text(b.title);
+    if (name && /\.(?:mdx?|markdown|txt|html?)$/i.test(name)) return { kind: 'files', items: [{ name }] };
+  }
   if (kind === 'media_gallery') {
     const gallery = galleryImages(b);
     if (gallery) return gallery;

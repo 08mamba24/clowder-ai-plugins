@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>UIBackgroundModes</key>
+	<array><string>audio</string></array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Cat Café 要连到你家里那台 Mac 上的 Cat Café，才能和猫猫说话、看它们在干什么。只连你扫码配对过的那台。</string>
 	<key>NSCameraUsageDescription</key>

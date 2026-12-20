@@ -7,13 +7,13 @@ import UIKit
 /// `openURL`, which the conversation screen routes to in-app links or Safari.
 @MainActor
 enum MessageText {
-    private static var blockCache: [String: [MarkdownBlock]] = [:]
+    private static var blockCache: [String: [MarkdownBlock.Located]] = [:]
     private static var inlineCache: [String: AttributedString] = [:]
 
     /// Parsed once per text: the list re-renders on every streamed word.
-    static func blocks(_ text: String) -> [MarkdownBlock] {
+    static func blocks(_ text: String) -> [MarkdownBlock.Located] {
         if let cached = blockCache[text] { return cached }
-        let parsed = MarkdownBlock.parse(text)
+        let parsed = MarkdownBlock.located(text)
         if blockCache.count > 400 { blockCache.removeAll(keepingCapacity: true) }
         blockCache[text] = parsed
         return parsed
@@ -66,14 +66,14 @@ struct MarkdownView: View {
     var fill = true
     /// When set on settled (non-streaming) text, uses a read-only `UITextView` so selecting characters
     /// surfaces 「引用回复」 directly beside 「拷贝」 in the native iOS edit menu.
-    var onQuote: ((String) -> Void)? = nil
+    var onQuote: ((QuoteSelection) -> Void)? = nil
 
     var body: some View {
         let streaming = caret != nil
-        let blocks = streaming ? MarkdownBlock.parse(MarkdownBlock.trimDanglingInline(text)) : MessageText.blocks(text)
+        let blocks = streaming ? MarkdownBlock.located(MarkdownBlock.trimDanglingInline(text)) : MessageText.blocks(text)
         VStack(alignment: .leading, spacing: 9) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
-                blockView(block, last: index == blocks.count - 1)
+                blockView(block.block, origin: block.spans, last: index == blocks.count - 1)
             }
             if blocks.isEmpty, let caret { caretText(caret) }
         }
@@ -81,13 +81,13 @@ struct MarkdownView: View {
         .modifier(TextSelectionFallback(enabled: onQuote == nil || streaming))
     }
 
-    @ViewBuilder private func blockView(_ block: MarkdownBlock, last: Bool) -> some View {
+    @ViewBuilder private func blockView(_ block: MarkdownBlock, origin: [ReplyPositions.Span], last: Bool) -> some View {
         switch block {
         case .paragraph(let text):
-            selectableOrInline(text, fontSize: fontSize, lineSpacing: fontSize * 0.38, weight: .regular, color: Palette.ink, last: last, fillWidth: fill)
+            selectableOrInline(text, origin: origin, fontSize: fontSize, lineSpacing: fontSize * 0.38, weight: .regular, color: Palette.ink, last: last, fillWidth: fill)
         case .heading(let level, let text):
             let size: CGFloat = level <= 1 ? fontSize + 4 : level == 2 ? fontSize + 2 : fontSize + 0.5
-            selectableOrInline(text, fontSize: size, lineSpacing: size * 0.25, weight: .semibold, color: Palette.ink, last: last, fillWidth: fill)
+            selectableOrInline(text, origin: origin, fontSize: size, lineSpacing: size * 0.25, weight: .semibold, color: Palette.ink, last: last, fillWidth: fill)
                 .padding(.top, 2)
         case .listItem(let number, let depth, let text):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -102,7 +102,7 @@ struct MarkdownView: View {
                         .foregroundStyle(Palette.primary)
                         .baselineOffset(fontSize * 0.18)
                 }
-                selectableOrInline(text, fontSize: fontSize, lineSpacing: fontSize * 0.32, weight: .regular, color: Palette.ink, last: last, fillWidth: fill)
+                selectableOrInline(text, origin: origin, fontSize: fontSize, lineSpacing: fontSize * 0.32, weight: .regular, color: Palette.ink, last: last, fillWidth: fill)
             }
             .padding(.leading, CGFloat(depth) * 16 + 2)
         case .code(_, let code):
@@ -116,9 +116,11 @@ struct MarkdownView: View {
             .background(Palette.surface2, in: RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.hairline))
         case .quote(let text):
-            selectableOrInline(text, fontSize: fontSize - 1, lineSpacing: 4, weight: .regular, color: Palette.body, last: last, fillWidth: fill)
+            selectableOrInline(text, origin: origin, fontSize: fontSize - 1, lineSpacing: 4, weight: .regular, color: Palette.body, last: last, fillWidth: fill)
                 .padding(.leading, 12)
                 .overlay(alignment: .leading) { Rectangle().fill(Palette.hairlineStrong).frame(width: 3) }
+        case .table(let table):
+            MarkdownTableView(table: table, fontSize: fontSize)
         case .rule:
             Rectangle().fill(Palette.hairline).frame(height: 1).padding(.vertical, 4)
         }
@@ -127,6 +129,7 @@ struct MarkdownView: View {
     @ViewBuilder
     private func selectableOrInline(
         _ text: String,
+        origin: [ReplyPositions.Span],
         fontSize: CGFloat,
         lineSpacing: CGFloat,
         weight: UIFont.Weight,
@@ -146,7 +149,8 @@ struct MarkdownView: View {
                 attributedText: attr,
                 cacheKey: key,
                 fill: fillWidth,
-                onQuote: onQuote,
+                onQuote: { selected in onQuote(selected.inBody(origin)) },
+                markdown: text,
                 onOpenURL: { url in openURL(url) }
             )
         } else {
@@ -201,7 +205,7 @@ struct OwnerBubble: View {
     var blocks: [MessageBlock] = []
     /// The pictures of a message still on its way: this phone's own bytes.
     var localPictures: [Data] = []
-    var onQuote: ((String) -> Void)? = nil
+    var onQuote: ((QuoteSelection) -> Void)? = nil
     var onRetry: (() -> Void)?
 
     var body: some View {
@@ -315,11 +319,18 @@ struct OwnerBubble: View {
 struct MessageTextActions: View {
     @Environment(AppModel.self) private var app
     let text: String
-    let onQuote: ((String) -> Void)?
+    let onQuote: ((QuoteSelection) -> Void)?
+    var message: Message? = nil
 
     var body: some View {
         if let onQuote, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            Button(app.todo.t("messageActionsCopy.reply"), systemImage: "quote.opening") { onQuote(text) }
+            Button(app.todo.t("messageActionsCopy.reply"), systemImage: "quote.opening") { onQuote(QuoteSelection(text: text)) }
+        }
+        if let message, !message.text.isEmpty {
+            Button(app.todo.t("worksPanelCopy.listen"), systemImage: "headphones") {
+                app.listening.read(message.text, as: message.author.catId,
+                                   title: message.author.name ?? app.todo.t("messageActionsCopy.read"), via: app.client)
+            }.accessibilityIdentifier("listenMessage")
         }
         if !text.isEmpty {
             Button(app.todo.t("clipboardCopy.copyMessageBody"), systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
@@ -372,7 +383,7 @@ struct CatMessageView: View {
     var author: CatRef?
     var highlighted = false
     var onLink: (InAppLink) -> Void
-    var onQuote: ((String) -> Void)? = nil
+    var onQuote: ((QuoteSelection) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -393,7 +404,7 @@ struct CatMessageView: View {
         }
         .padding(.horizontal, -10)
         .padding(.vertical, -6)
-        .contextMenu { MessageTextActions(text: message.text, onQuote: onQuote) }
+        .contextMenu { MessageTextActions(text: message.text, onQuote: onQuote, message: message) }
     }
 }
 
@@ -403,12 +414,18 @@ struct MessageContent: View {
     let message: Message
     var fontSize: CGFloat = 16
     var onLink: (InAppLink) -> Void
-    var onQuote: ((String) -> Void)? = nil
+    var onQuote: ((QuoteSelection) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(message.earlier.enumerated()), id: \.offset) { _, part in
-                MarkdownView(text: part.text, fontSize: fontSize, onQuote: onQuote)
+            ForEach(Array(message.earlier.enumerated()), id: \.offset) { index, part in
+                MarkdownView(text: part.text, fontSize: fontSize, onQuote: onQuote.map { handler in
+                    { selected in
+                        var earlier = selected
+                        earlier.earlierIndex = index
+                        handler(earlier)
+                    }
+                })
                     .padding(.bottom, 6)
             }
             if !message.text.isEmpty { MarkdownView(text: message.text, fontSize: fontSize, onQuote: onQuote) }
@@ -419,6 +436,7 @@ struct MessageContent: View {
                 BlockView(
                     block: block,
                     conversationId: message.conversationId,
+                    sourceMessageId: message.id,
                     authorCat: authorCat,
                     onLink: onLink
                 )
@@ -481,7 +499,7 @@ struct OtherCatFold: View {
     let cat: CatRef
     var highlighted = false
     var onLink: (InAppLink) -> Void
-    var onQuote: ((String) -> Void)? = nil
+    var onQuote: ((QuoteSelection) -> Void)? = nil
     @State private var expanded = false
 
     var body: some View {
@@ -518,7 +536,7 @@ struct OtherCatFold: View {
         .background(Palette.surface2, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(highlighted ? Palette.warning : Palette.hairline, lineWidth: highlighted ? 1.5 : 1))
         .onAppear { if highlighted { expanded = true } }
-        .contextMenu { MessageTextActions(text: message.text, onQuote: onQuote) }
+        .contextMenu { MessageTextActions(text: message.text, onQuote: onQuote, message: message) }
     }
 
     private static func blockTitle(_ block: MessageBlock) -> String {
@@ -538,6 +556,7 @@ struct BlockView: View {
     @Environment(AppModel.self) private var app
     let block: MessageBlock
     var conversationId: String? = nil
+    var sourceMessageId: String? = nil
     var authorCat: CatRef? = nil
     var onLink: (InAppLink) -> Void
     /// Lead presentation: the card's actions are choices that write the draft.
@@ -563,7 +582,7 @@ struct BlockView: View {
         case .images(let images):
             ImagesBlockView(images: images)
         case .files(let files):
-            FileBlockView(files: files)
+            FileBlockView(files: files, conversationId: conversationId, sourceMessageId: sourceMessageId)
         case .unsupported(let title):
             UnsupportedLine(title: title)
         }
@@ -572,7 +591,10 @@ struct BlockView: View {
 
 /// Renders attached generic files (`MessageBlock.files`) as clean file cards.
 struct FileBlockView: View {
+    @Environment(AppModel.self) private var app
     let files: MessageBlock.Files
+    var conversationId: String?
+    var sourceMessageId: String?
     var trailing: Bool = false
 
     var body: some View {
@@ -598,6 +620,27 @@ struct FileBlockView: View {
                 .padding(.vertical, 8)
                 .background(Palette.canvas, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Palette.hairline))
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    guard let conversationId, let sourceMessageId, let client = app.client else { return }
+                    Task {
+                        do {
+                            let page = try await client.works(threadId: conversationId)
+                            guard app.isCurrent(client), app.isForegroundVisible(conversationId) else { return }
+                            let matches = page.works.filter {
+                                $0.threadId == conversationId && $0.sourceMessageId == sourceMessageId &&
+                                $0.title == item.name && $0.kind != .source
+                            }
+                            guard matches.count == 1, let match = matches.first else {
+                                app.toast = app.todo.t("workspaceV3Copy.worksUnavailable")
+                                return
+                            }
+                            app.openWork(match)
+                        } catch {
+                            if app.isCurrent(client) { app.toast = app.todo.t("workspaceV3Copy.worksUnavailable") }
+                        }
+                    }
+                }
             }
         }
     }

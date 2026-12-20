@@ -129,6 +129,8 @@ struct NewConversationView: View {
             .background(ComposerBackdrop())
         }
         .navigationTitle("新对话")
+        .toolbar(.visible, for: .navigationBar)
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { InboxButton() } }
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Palette.surface1, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)

@@ -215,6 +215,8 @@ struct GroupView: View {
         }
         .background(Palette.surface1.ignoresSafeArea())
         .navigationTitle(navigationTitle)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { InboxButton() } }
         .navigationBarTitleDisplayMode(.inline)
         .toolbarRole(.editor)
         .toolbarBackground(Palette.surface1, for: .navigationBar)

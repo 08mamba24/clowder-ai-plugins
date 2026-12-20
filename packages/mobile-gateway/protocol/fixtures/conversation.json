@@ -71,6 +71,19 @@
           "text": "读完了，手机线和推理优化线都有新进展。"
         }
       ],
+      "bodyPositions": {
+        "final": [
+          {
+            "start": 0,
+            "end": 18,
+            "source": 37
+          }
+        ],
+        "earlier": [
+          0,
+          16
+        ]
+      },
       "bubbles": [
         "你不在的这 3 小时，家里有三件事："
       ],
@@ -147,6 +160,18 @@
           "text": "我去推理优化那条线看一下最新的对照。"
         }
       ],
+      "bodyPositions": {
+        "final": [
+          {
+            "start": 0,
+            "end": 31,
+            "source": 20
+          }
+        ],
+        "earlier": [
+          0
+        ]
+      },
       "bubbles": [
         "目标是单卡 18 ms 以内，现在 18.8 ms，还差一点。"
       ],

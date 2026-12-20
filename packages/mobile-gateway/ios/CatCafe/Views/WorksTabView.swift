@@ -13,7 +13,8 @@ struct WorksTabView: View {
     @State private var works: [WorkSummary] = []
     @State private var nextCursor: String?
     @State private var loading = false
-    @State private var loadingMore = false
+    @State private var visited: Set<String> = []
+    @State private var partial = false
     @State private var errorMessage: String?
     @State private var loadGeneration = 0
     @FocusState private var searchFocused: Bool
@@ -27,7 +28,7 @@ struct WorksTabView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     Text(app.todo.t("worksPanelCopy.title"))
                         .accessibilityValue(app.todo.t("worksPanelCopy.global"))
                         .font(.system(size: 28, weight: .semibold))
@@ -72,6 +73,7 @@ struct WorksTabView: View {
                 withAnimation(.easeOut(duration: 0.22)) { app.drawerOpen = true }
             }
             Spacer()
+            InboxButton()
             HeaderCircleButton(
                 systemName: searchOpen ? "xmark" : "magnifyingglass",
                 accessibilityLabel: app.todo.t(searchOpen ? "memorySearchWords.close" : "worksPanelCopy.search"),
@@ -197,12 +199,8 @@ struct WorksTabView: View {
             .padding(.vertical, 44)
         } else if works.isEmpty {
             emptyState
-            if nextCursor != nil {
-                loadMoreButton(idleTitle: app.todo.t("worksPanelCopy.continueReading"),
-                               loadingTitle: app.todo.t("worksPanelCopy.reading"))
-            }
         } else {
-            VStack(spacing: 0) {
+            LazyVStack(spacing: 0) {
                 ForEach(Array(works.enumerated()), id: \.element.id) { index, work in
                     if index > 0 {
                         Rectangle()
@@ -219,33 +217,16 @@ struct WorksTabView: View {
             .background(Palette.canvas, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Palette.hairline))
 
-            if nextCursor != nil {
-                loadMoreButton(idleTitle: app.todo.t("worksPanelCopy.continueReading"),
-                               loadingTitle: app.todo.t("worksPanelCopy.reading"))
-            }
-        }
-    }
-
-    private func loadMoreButton(idleTitle: String, loadingTitle: String) -> some View {
-        Button {
-            Task { await loadWorks(reset: false) }
-        } label: {
-            HStack(spacing: 8) {
-                if loadingMore {
-                    ProgressView().controlSize(.small)
+            if let errorMessage {
+                Text(errorMessage).foregroundStyle(Palette.muted)
+                Button(app.todo.t("worksPanelCopy.retry")) {
+                    Task { await loadWorks(reset: nextCursor == nil) }
                 }
-                Text(loadingMore ? loadingTitle : idleTitle)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(Palette.primary)
+            } else if let nextCursor {
+                ProgressView().frame(maxWidth: .infinity)
+                    .task(id: nextCursor) { await loadWorks(reset: false) }
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-            .background(Palette.canvas, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.hairline))
         }
-        .buttonStyle(.plain)
-        .disabled(loadingMore)
-        .accessibilityIdentifier("worksLoadMore")
     }
 
     private var emptyState: some View {
@@ -257,12 +238,6 @@ struct WorksTabView: View {
                 Text(emptyTitle)
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(Palette.ink)
-            }
-            if nextCursor != nil {
-                Text(app.todo.t("worksPanelCopy.incomplete"))
-                    .font(.system(size: 14))
-                    .foregroundStyle(Palette.muted)
-                    .lineSpacing(4)
             }
         }
         .padding(16)
@@ -276,6 +251,7 @@ struct WorksTabView: View {
         switch filter {
         case .recent: return "square.grid.2x2"
         case .placed: return "pin"
+        case .document: return "doc.text"
         case .html: return "doc.richtext"
         case .image: return "photo"
         case .video: return "play.rectangle"
@@ -283,53 +259,59 @@ struct WorksTabView: View {
     }
 
     private var emptyTitle: String {
-        app.todo.t(nextCursor == nil ? "worksPanelCopy.empty" : "worksPanelCopy.noneLoaded")
+        let all = filter == .recent && searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return app.todo.t(all ? "worksPanelCopy.emptyAll" : "worksPanelCopy.empty")
     }
 
     private func loadWorks(reset: Bool) async {
-        guard let client = app.client else { return }
         if reset {
             loadGeneration += 1
-            loading = true
-            errorMessage = nil
+            works = []
+            visited = []
+            partial = false
+            nextCursor = nil
         } else {
-            guard !loadingMore, nextCursor != nil else { return }
-            loadingMore = true
+            guard !loading, nextCursor != nil else { return }
         }
         let gen = loadGeneration
         let activeFilter = filter
+        let key = queryKey
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cursor = reset ? nil : nextCursor
-        defer {
-            if gen == loadGeneration {
-                loading = false
-                loadingMore = false
-            }
-        }
-        do {
-            let page = try await client.works(filter: activeFilter, cursor: cursor, query: query.isEmpty ? nil : query)
-            guard app.isCurrent(client), gen == loadGeneration else { return }
-            if reset {
-                works = page.works
-            } else {
-                var seen = Set(works.map(\.contentRef))
-                for item in page.works where seen.insert(item.contentRef).inserted {
-                    works.append(item)
-                }
-            }
-            nextCursor = page.complete ? nil : page.nextCursor
-            errorMessage = nil
-        } catch is CancellationError {
+        loading = true
+        errorMessage = nil
+        defer { if gen == loadGeneration { loading = false } }
+        guard let client = app.client else {
+            errorMessage = app.todo.t("workspaceV3Copy.worksUnavailable")
             return
+        }
+        var cursor = nextCursor
+        do {
+            repeat {
+                let page = try await client.works(filter: activeFilter, cursor: cursor, query: query)
+                guard app.isCurrent(client), gen == loadGeneration, key == queryKey, !Task.isCancelled else { return }
+                partial = partial || page.incompleteSources == true
+                if !page.complete {
+                    guard let next = page.nextCursor, !next.isEmpty, !visited.contains(next), next != cursor else {
+                        throw URLError(.cannotParseResponse)
+                    }
+                }
+                if let cursor { visited.insert(cursor) }
+                cursor = page.complete ? nil : page.nextCursor
+                let priorCount = works.count
+                page.merge(into: &works)
+                if works.count > priorCount || cursor == nil {
+                    nextCursor = cursor
+                    if partial && cursor == nil { errorMessage = app.todo.t("workspaceV3Copy.worksUnavailable") }
+                    return
+                }
+            } while !Task.isCancelled
         } catch {
-            guard app.isCurrent(client), gen == loadGeneration else { return }
+            guard app.isCurrent(client), gen == loadGeneration, key == queryKey, !Task.isCancelled else { return }
+            // Earlier pages may have contained only materials or duplicates.
+            // Retry the first unread page, keeping the cycle check for prior pages.
+            nextCursor = cursor
             app.handle(error)
-            let msg = AppModel.describe(error)
-            if reset && works.isEmpty {
-                errorMessage = msg
-            } else {
-                app.toast = msg
-            }
+            errorMessage = app.todo.t("workspaceV3Copy.worksUnavailable")
         }
     }
 }
@@ -474,6 +456,8 @@ struct WorkThumbnailView: View {
     var body: some View {
         ZStack {
             switch kind {
+            case .document, .source:
+                Palette.primarySoft.overlay(Image(systemName: kind == .document ? "doc.text" : "bubble.left").foregroundStyle(Palette.primary))
             case .html:
                 htmlPreview
             case .image, .video:

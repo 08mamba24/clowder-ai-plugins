@@ -12,7 +12,7 @@ const namespaces = new Set([
   'approvalEffectCopy', 'approvalHistoryCopy', 'approvalMemberCopy', 'approvalResultLineCopy',
   'chatApprovalReceiptCopy', 'chatComposerCopy', 'clipboardCopy', 'composerContextCopy', 'composerRoutingCopy',
   'conversationViewCopy', 'decisionResultCopy', 'domainApprovalCopy', 'effortCopy', 'handledHistoryCopy',
-  'headerCountsCopy', 'homeConstellationCopy', 'humanDispositionCopy', 'mailboxEntryCopy',
+  'headerCountsCopy', 'homeConstellationCopy', 'humanDispositionCopy', 'listenModeCopy', 'mailboxEntryCopy',
   'mailboxRuntimeCopy', 'mailboxV2Copy', 'mailboxV2RoundCopy', 'messageActionsCopy', 'messageReadingCopy',
   'newConversationCopy', 'originalApprovalCopy', 'processTalkCopy', 'proposalCardCopy', 'proposalResultCopy',
   'replyBodyCopy', 'replyLayersCopy', 'scheduleApprovalCopy', 'threadActionsCopy', 'threadProposalCopy',
@@ -156,6 +156,7 @@ const individualKeys = new Set([
   'workspaceV3Copy.confirmExecutionMessage',
   'workspaceV3Copy.confirmStopNamed',
   'workspaceV3Copy.empty',
+  'workspaceV3Copy.worksUnavailable',
   'workspaceV3Copy.stopNamed',
   'workspaceV3Copy.trajectoryNamed',
 ]);

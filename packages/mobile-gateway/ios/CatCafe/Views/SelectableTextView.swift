@@ -11,7 +11,8 @@ struct SelectableTextView: UIViewRepresentable {
     let cacheKey: String
     /// True fills the available width (plain messages); false hugs its text width (chat bubbles).
     var fill: Bool = true
-    var onQuote: ((String) -> Void)?
+    var onQuote: ((QuoteSelection) -> Void)?
+    var markdown: String? = nil
     var onOpenURL: ((URL) -> Void)?
 
     func makeCoordinator() -> Coordinator {
@@ -33,6 +34,7 @@ struct SelectableTextView: UIViewRepresentable {
             .underlineStyle: NSUnderlineStyle.single.rawValue,
         ]
         view.delegate = context.coordinator
+        context.coordinator.markdown = markdown
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.setContentHuggingPriority(fill ? .defaultLow : .required, for: .horizontal)
         view.setContentHuggingPriority(.required, for: .vertical)
@@ -43,16 +45,28 @@ struct SelectableTextView: UIViewRepresentable {
     func updateUIView(_ uiView: QuoteTextView, context: Context) {
         context.coordinator.quoteTitle = app.todo.t("messageActionsCopy.reply")
         context.coordinator.onQuote = onQuote
+        context.coordinator.markdown = markdown
         context.coordinator.onOpenURL = onOpenURL
-        uiView.setContentHuggingPriority(fill ? .defaultLow : .required, for: .horizontal)
+        let priority: UILayoutPriority = fill ? .defaultLow : .required
+        if uiView.contentHuggingPriority(for: .horizontal) != priority {
+            uiView.setContentHuggingPriority(priority, for: .horizontal)
+        }
         uiView.apply(attributedText, key: cacheKey)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: QuoteTextView, context: Context) -> CGSize? {
-        let maxWidth = proposal.width ?? UIScreen.main.bounds.width
-        let fitted = uiView.sizeThatFits(CGSize(width: maxWidth, height: .greatestFiniteMagnitude))
-        let width = fill ? maxWidth : min(maxWidth, ceil(fitted.width))
-        return CGSize(width: max(1, width), height: max(1, ceil(fitted.height)))
+        // Measuring the live UITextView runs TextKit layout, which can invalidate
+        // the same lazy row while the scroll view is placing it. Its insets and
+        // line padding are zero, so we can measure the attributed content alone.
+        let proposed = proposal.width ?? UIScreen.main.bounds.width
+        let width = proposed.isFinite ? max(1, proposed) : UIScreen.main.bounds.width
+        let bounds = attributedText.boundingRect(
+            with: CGSize(width: width, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            context: nil
+        )
+        let fitted = fill ? width : min(width, max(1, ceil(bounds.width)))
+        return CGSize(width: fitted, height: max(1, ceil(bounds.height)))
     }
 
     final class QuoteTextView: UITextView {
@@ -66,17 +80,17 @@ struct SelectableTextView: UIViewRepresentable {
             if previousSelection.location + previousSelection.length <= attributed.length {
                 selectedRange = previousSelection
             }
-            invalidateIntrinsicContentSize()
         }
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
-        var onQuote: ((String) -> Void)?
+        var onQuote: ((QuoteSelection) -> Void)?
         var onOpenURL: ((URL) -> Void)?
 
+        var markdown: String?
         var quoteTitle: String
 
-        init(quoteTitle: String, onQuote: ((String) -> Void)?, onOpenURL: ((URL) -> Void)?) {
+        init(quoteTitle: String, onQuote: ((QuoteSelection) -> Void)?, onOpenURL: ((URL) -> Void)?) {
             self.quoteTitle = quoteTitle
             self.onQuote = onQuote
             self.onOpenURL = onOpenURL
@@ -92,8 +106,8 @@ struct SelectableTextView: UIViewRepresentable {
             else {
                 return UIMenu(children: suggestedActions)
             }
-            let selected = full.substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !selected.isEmpty else { return UIMenu(children: suggestedActions) }
+            let selected = QuoteSelection.select(range, rendered: full as String, markdown: markdown ?? (full as String))
+            guard !selected.text.isEmpty else { return UIMenu(children: suggestedActions) }
             let quoteAction = UIAction(title: quoteTitle, image: UIImage(systemName: "quote.opening")) { _ in
                 textView.selectedRange = NSRange(location: 0, length: 0)
                 onQuote(selected)

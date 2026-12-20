@@ -105,6 +105,8 @@ final class TodoStore {
         }
     }
 
+    @ObservationIgnored private var arrivals = InboxArrivals()
+    private(set) var arrivedIds: [String] = []
     private(set) var snapshot: OwnerAttentionSnapshotV1?
     private(set) var manifest: [ApprovalProducerManifestEntry] = []
     private(set) var attentionGroups: [ThreadAttentionGroup] = []
@@ -251,6 +253,8 @@ final class TodoStore {
         activeClientKey = nil
         activeOwnerUserId = nil
         lastAppliedSnapshotVersion = -1
+        arrivals = InboxArrivals()
+        arrivedIds = []
         snapshot = nil
         manifest = []
         attentionGroups = []
@@ -646,6 +650,7 @@ final class TodoStore {
                 retainedItemsById = retained
                 activeOwnerUserId = next.ownerUserId
                 lastAppliedSnapshotVersion = next.snapshotVersion
+                arrivedIds = arrivals.accept(next.items, complete: next.status != "partial" && next.status != "unavailable")
                 snapshot = next
             }
         case .failure(let error):

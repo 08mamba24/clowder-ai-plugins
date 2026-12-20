@@ -23,6 +23,8 @@ export interface SendQuote {
   readonly messageId: string;
   readonly text: string;
   readonly senderCatId?: string;
+  readonly selectionStart?: number;
+  readonly selectionEnd?: number;
 }
 
 /** Pictures per message (the host takes 5 files total across images and files). */
@@ -131,7 +133,7 @@ export function sendQuoteOf(value: unknown): SendQuote | null {
   if (value === undefined || value === null) return null;
   const bad = (message: string) => new HttpError(400, 'bad_quote', message);
   if (typeof value !== 'object' || Array.isArray(value)) throw bad('quote must be an object');
-  const q = value as { messageId?: unknown; text?: unknown; senderCatId?: unknown };
+  const q = value as { messageId?: unknown; text?: unknown; senderCatId?: unknown; selectionStart?: unknown; selectionEnd?: unknown };
   const messageId = typeof q.messageId === 'string' ? q.messageId.trim() : '';
   if (!messageId || messageId.length > 200) throw bad('quote.messageId is required');
   const text = typeof q.text === 'string' ? q.text.trim() : '';
@@ -144,13 +146,18 @@ export function sendQuoteOf(value: unknown): SendQuote | null {
     }
     senderCatId = q.senderCatId.trim();
   }
+  const { selectionStart: start, selectionEnd: end } = q;
+  if (start !== undefined || end !== undefined) {
+    if (typeof start !== 'number' || typeof end !== 'number' || !Number.isSafeInteger(start) ||
+        !Number.isSafeInteger(end) || start < 0 || end <= start) throw bad('Invalid quote range');
+    return { messageId, text, ...(senderCatId ? { senderCatId } : {}), selectionStart: start, selectionEnd: end };
+  }
   return { messageId, text, ...(senderCatId ? { senderCatId } : {}) };
 }
 
 /**
  * Build the host `QuoteContextAttachment` (`v: 1`, `kind: 'quote'`, `source.kind: 'message'`).
- * Includes UTF-16 `selectionStart`/`selectionEnd` only when `quote.text` is a strict substring that
- * occurs uniquely in the source message's raw markdown; otherwise omits coordinates.
+ * Native selections use UTF-16 body offsets. Infer a unique match for older clients.
  */
 export function buildQuoteContextAttachment(
   threadId: string,
@@ -158,7 +165,12 @@ export function buildQuoteContextAttachment(
   rawSourceText: string | null,
 ): Record<string, unknown> {
   let selection: { selectionStart: number; selectionEnd: number } | undefined;
-  if (rawSourceText && quote.text.length < rawSourceText.length) {
+  if (quote.selectionStart !== undefined && quote.selectionEnd !== undefined) {
+    if (rawSourceText !== null && quote.selectionEnd > rawSourceText.length) {
+      throw new HttpError(400, 'bad_quote', 'Selection outside original message');
+    }
+    selection = { selectionStart: quote.selectionStart, selectionEnd: quote.selectionEnd };
+  } else if (rawSourceText && quote.text.length < rawSourceText.length) {
     const idx = rawSourceText.indexOf(quote.text);
     if (idx >= 0 && rawSourceText.indexOf(quote.text, idx + 1) === -1) {
       selection = { selectionStart: idx, selectionEnd: idx + quote.text.length };

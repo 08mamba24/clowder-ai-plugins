@@ -253,25 +253,30 @@ export class UpstreamClient {
   }
 
   /**
-   * Opens a streaming GET response with the owner session (and one 401 re-session retry before headers
+   * Opens a streaming GET or JSON POST response with the owner session (and one 401 re-session retry before headers
    * are handed back). Supports optional `Range` forwarding for progressive video/media playback without
    * buffering whole files in gateway RAM. Caller must pipe or call `close()`.
    */
   async openStream(
     path: string,
-    init: { headers?: Record<string, string>; signal?: AbortSignal } = {},
+    init: { headers?: Record<string, string>; signal?: AbortSignal; post?: unknown } = {},
     retry = true,
   ): Promise<{ status: number; headers: IncomingHttpHeaders; stream: IncomingMessage; close: () => void }> {
     const session = await this.session();
     const url = new URL(path, this.#base);
+    const payload = jsonPayload(init.post);
     return new Promise((resolve, reject) => {
       const req = httpRequest(
         url,
         {
-          method: 'GET',
+          method: payload ? 'POST' : 'GET',
           agent: this.#agent,
-          headers: { ...(init.headers ?? {}), cookie: session.cookie },
-          timeout: this.#timeoutMs,
+          headers: {
+            ...init.headers, cookie: session.cookie,
+            ...(payload ? { 'content-type': payload.type, 'content-length': payload.bytes.length } : {}),
+            ...(payload && session.csrfToken ? { 'x-csrf-token': session.csrfToken } : {}),
+          },
+          timeout: payload ? Math.max(60_000, this.#timeoutMs) : this.#timeoutMs,
         },
         (res) => {
           const status = res.statusCode ?? 0;
@@ -293,6 +298,7 @@ export class UpstreamClient {
           });
         },
       );
+      req.on('error', reject);
       const onAbort = () => req.destroy(new Error('stream aborted'));
       if (init.signal) {
         if (init.signal.aborted) {
@@ -302,9 +308,8 @@ export class UpstreamClient {
         init.signal.addEventListener('abort', onAbort, { once: true });
         req.on('close', () => init.signal?.removeEventListener('abort', onAbort));
       }
-      req.on('timeout', () => req.destroy(new Error(`upstream GET ${url.pathname} timed out`)));
-      req.on('error', reject);
-      req.end();
+      req.on('timeout', () => req.destroy(new Error(`upstream stream ${url.pathname} timed out`)));
+      req.end(payload?.bytes);
     });
   }
 }

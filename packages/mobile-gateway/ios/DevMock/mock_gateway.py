@@ -162,6 +162,7 @@ def demo_png(width, height, top, bottom):
 
 # A picture work's media on the host (made up), served `no-store` like cat-cafe does.
 WORK_MEDIA_PATH = "/api/content-publications/work%3A" + "ab12" * 16 + "/media/1"
+DEMO_DOC_REF = "entry:" + "dd44" * 16
 DEMO_HTML_REF = "work:" + "aa11" * 16
 DEMO_IMG_REF = "work:" + "bb22" * 16
 DEMO_VID_REF = "work:" + "cc33" * 16
@@ -387,6 +388,10 @@ class State:
         self.groups = {}              # id -> (info, [conversation ids])
         self.created_by_client_id = {}  # clientId -> Conversation
         self.full_page_cids = set()     # dev: conversations whose GET returns all messages (e.g. 250-msg scroll test)
+        self.listen_position = {}
+        self.learning = False
+        self.continuation = None
+        self.disconnect_next_stream = False
         self.works = {}               # contentRef -> dict with summary/revisions/contents
         self.work_annotations = {}    # (contentRef, revision) -> [WorkAnnotation]
         self.tasks = {}               # taskId -> TaskDetail dict
@@ -2335,10 +2340,26 @@ class Handler(BaseHTTPRequestHandler):
         if not (parts and parts[0] == "dev") and self.offline():
             return
         body = self.body()
+        if parts == ["dev", "learning"]:
+            STATE.learning = True
+            STATE.continuation = "fail-once" if body.get("interruptWorks") else None
+            STATE.disconnect_next_stream = bool(body.get("disconnectNextStream"))
+            STATE.listen_position = {}
+            doc = "# Reading plan\n\n| 大问题 | 原来的题目 | 笔记 |\n|---|---|---|\n| 为什么 | 1、4 | **问题 A** |\n| 怎么做 | 2、3 | 练习 B |\n\n> Check this example.\n\n- First\n  - Nested\n\n```\nlet answer = 42\n```"
+            STATE.works[DEMO_DOC_REF] = {
+                "title": "阅读计划.md", "contentRef": DEMO_DOC_REF, "kind": "document", "mime": "text/markdown",
+                "currentOwnerRevision": 1, "revisions": [1], "threadId": "thread_demo_main",
+                "threadTitle": "家里的大事", "cat": XIANXIAN, "updatedAt": now_ms(),
+                "contents": {1: ("text/markdown; charset=utf-8", doc.encode())},
+            }
+            return self.send_json(200, {})
         if parts == ["dev", "new-message"]:
             # A cat's message arrives in a conversation now (live to a phone that has it open).
             cid = body.get("conversationId") or "thread_demo_main"
             msg = message(cid, "msg_demo_arrived_%d" % now_ms(), author(XIANXIAN), body.get("text") or "示例：刚到的消息", now_ms())
+            if body.get("workCard"):
+                msg["blocks"] = [{"kind": "work", "contentRef": DEMO_HTML_REF, "ownerRevision": 2,
+                                  "title": "手机端信息架构（最终稿）", "mediaKind": "html"}]
             STATE.add_message(msg)
             return self.send_json(200, {"id": msg["id"]})
         if parts == ["dev", "draft"]:
@@ -2432,6 +2453,26 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, STATE.seed_original_approvals(
                 body.get("version", 2), body.get("failFirstRejection", False)
             ))
+        if parts == ["dev", "inbox-arrival"]:
+            now = now_ms()
+            with STATE.lock:
+                if body.get("reset"):
+                    STATE.todo_items = []
+                else:
+                    message_id = body.get("id", "msg_demo_live_mention")
+                    item_id = "mention:" + message_id
+                    if not any(row["id"] == item_id for row in STATE.todo_items):
+                        STATE.todo_items.append({
+                            "id": item_id, "version": "v1", "group": "mentions", "kind": "mention",
+                            "threadId": "thread_demo_phone", "threadTitle": "Another conversation",
+                            "catId": "codex63-astra", "at": now, "ask": "Can you review this?",
+                            "mention": {"messageId": message_id, "content": "@you Can you review this?",
+                                        "thread": {"leadId": item_id, "open": 1}},
+                        })
+                STATE.todo_snapshot_version += 1
+                ver = STATE.todo_snapshot_version
+            STATE.emit("attention", {"snapshotVersion": ver, "generatedAt": now})
+            return self.send_json(200, {"snapshotVersion": ver})
         if parts == ["dev", "todo-fixtures"]:
             return self.send_json(200, STATE.seed_todo_fixtures())
         if parts == ["dev", "todo-partial-mentions"]:
@@ -2469,6 +2510,34 @@ class Handler(BaseHTTPRequestHandler):
                 STATE.emit("thread_attention_changed", {})
             return self.send_json(200, {"accepted": True})
         if not self.authorized():
+            return
+        if parts == ["v1", "speech", "prepare"]:
+            source = body["contentRef"]
+            return self.send_json(200, {
+                "identity": {"projectPath": "demo", "relativePath": source, "contentDigest": "demo"},
+                "sentences": [{"text": "Sentence %d" % i, "anchor": str(i)} for i in range(8)],
+                "position": STATE.listen_position.get(source),
+                "replacesDigest": None if source in STATE.listen_position else "previous-version",
+            })
+        if parts == ["v1", "speech", "stream"]:
+            if STATE.disconnect_next_stream:
+                STATE.disconnect_next_stream = False
+                return self.error(503, "upstream_unavailable", "Offline")
+            import io, wave
+            buf = io.BytesIO()
+            with wave.open(buf, "wb") as audio:
+                audio.setparams((1, 2, 16000, 0, "NONE", ""))
+                audio.writeframes(b"\x00\x00" * 32000)
+            chunk = {"type": "chunk", "chunkIndex": 0, "audioBase64": base64.b64encode(buf.getvalue()).decode()}
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(("data: " + json.dumps(chunk) + "\n\n").encode())
+            self.wfile.flush()
+            time.sleep(0.15)
+            self.wfile.write(b'data: {"type":"asset","pcmChunkCount":1}\n\n')
+            self.close_connection = True
             return
         if parts == ["v1", "conversations", home_activity.THREAD, "executions", home_activity.LIVE, "cancel"]:
             if body != {"catId": home_activity.CAT, "expectedInvocationId": home_activity.CHILD}:
@@ -2642,6 +2711,14 @@ class Handler(BaseHTTPRequestHandler):
         STATE.log_request("PUT", path, body)
         if not self.authorized():
             return
+        if parts == ["v1", "speech", "document"]:
+            source = body["identity"]["relativePath"]
+            if source not in STATE.listen_position and (
+                body.get("replacesDigest") != "previous-version" or not body.get("anchorOrder")
+            ):
+                return self.error(409, "document_changed", "Document has changed")
+            STATE.listen_position[source] = body["position"]
+            return self.send_json(200, {"ok": True})
         if len(parts) == 4 and parts[:2] == ["v1", "conversations"]:
             if parts[2] not in STATE.conversations:
                 return self.error(404, "conversation_not_found", "没有这条对话")
@@ -2822,7 +2899,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def list_works(self, query):
         flt = query.get("filter") or "recent"
-        if flt not in ("recent", "placed", "html", "image", "video"):
+        if STATE.learning and not query.get("threadId") and flt == "recent" and not query.get("cursor"):
+            return self.send_json(200, {"works": [], "nextCursor": "next", "complete": False})
+        if flt not in ("recent", "placed", "html", "image", "video", "document"):
             return self.error(400, "bad_request", "filter 不对")
         q = (query.get("q") or "").strip().lower()
         with STATE.lock:
@@ -2830,7 +2909,9 @@ class Handler(BaseHTTPRequestHandler):
             for ref, w in STATE.works.items():
                 if flt == "placed" and not w.get("placed"):
                     continue
-                if flt in ("html", "image", "video") and w["kind"] != flt:
+                if query.get("threadId") and w["threadId"] != query["threadId"]:
+                    continue
+                if flt in ("html", "image", "video", "document") and w["kind"] != flt:
                     continue
                 summary = STATE._work_summary(ref)
                 if q:
@@ -2839,7 +2920,24 @@ class Handler(BaseHTTPRequestHandler):
                         continue
                 items.append(summary)
             items.sort(key=lambda x: -x["updatedAt"])
-        self.send_json(200, {"works": items, "complete": True})
+        if STATE.continuation and not query.get("threadId") and flt == "recent":
+            cursor = query.get("cursor")
+            if cursor == "next":
+                first = [item for item in items if item["contentRef"] == DEMO_DOC_REF]
+                # The newer delivery references an older revision. A later page
+                # supplies the saved second revision with its own title and body.
+                for item in items:
+                    if item["contentRef"] == DEMO_HTML_REF:
+                        first.append({**item, "title": "手机端信息架构（初稿）", "ownerRevision": 1,
+                                      "sourceMessageId": "demo-delivery", "updatedAt": item["updatedAt"] + 60_000})
+                return self.send_json(200, {"works": first, "nextCursor": "materials", "complete": False})
+            if cursor in ("materials", "duplicates"):
+                page = "duplicates" if cursor == "materials" else "more"
+                return self.send_json(200, {"works": [], "nextCursor": page, "complete": False})
+            if cursor == "more" and STATE.continuation == "fail-once":
+                STATE.continuation = "ready"
+                return self.error(502, "upstream_error", "Could not load the next works")
+        self.send_json(200, {"works": items, "total": len(items), "complete": True})
 
     def work_detail(self, ref, query):
         with STATE.lock:

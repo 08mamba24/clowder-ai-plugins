@@ -6,8 +6,10 @@ public struct DraftQuote: Codable, Hashable, Sendable {
     public var text: String
     public var authorName: String?
     public var senderCatId: String?
+    public var range: NSRange?
 
-    public init(messageId: String, text: String, authorName: String? = nil, senderCatId: String? = nil) {
+    public init(messageId: String, text: String, authorName: String? = nil, senderCatId: String? = nil, range: NSRange? = nil) {
+        self.range = range
         self.messageId = messageId
         self.text = SendLimits.truncateQuoteUTF16(text)
         self.authorName = authorName
@@ -15,7 +17,7 @@ public struct DraftQuote: Codable, Hashable, Sendable {
     }
 
     public var outgoing: OutgoingQuote {
-        OutgoingQuote(messageId: messageId, text: SendLimits.truncateQuoteUTF16(text), senderCatId: senderCatId)
+        OutgoingQuote(messageId: messageId, text: SendLimits.truncateQuoteUTF16(text), senderCatId: senderCatId, range: range)
     }
 }
 

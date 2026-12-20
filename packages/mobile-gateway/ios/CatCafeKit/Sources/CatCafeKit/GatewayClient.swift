@@ -149,8 +149,9 @@ public final class GatewayClient: @unchecked Sendable {
     // MARK: PR2 Works, Annotations & Tasks
 
     /// Lists works for Screen 7 (Works tab) with optional filter, cursor pagination, and search query.
-    public func works(filter: WorksFilter = .recent, cursor: String? = nil, query search: String? = nil) async throws -> WorksPage {
+    public func works(filter: WorksFilter = .recent, cursor: String? = nil, query search: String? = nil, threadId: String? = nil) async throws -> WorksPage {
         var query = [URLQueryItem(name: "filter", value: filter.rawValue)]
+        if let threadId { query.append(URLQueryItem(name: "threadId", value: threadId)) }
         if let cursor, !cursor.isEmpty { query.append(URLQueryItem(name: "cursor", value: cursor)) }
         if let search = search?.trimmingCharacters(in: .whitespacesAndNewlines), !search.isEmpty {
             query.append(URLQueryItem(name: "q", value: search))
@@ -505,6 +506,34 @@ public final class GatewayClient: @unchecked Sendable {
             }
             continuation.onTermination = { _ in task.cancel() }
         }
+    }
+
+    /// Return as soon as synthesis has started. Use the pairing's pinned session
+    /// and only retry an address before the first byte of a stream is accepted.
+    func openSpeech(_ body: Data) async throws -> URLSession.AsyncBytes {
+        guard deviceKey != nil else { throw GatewayError.notPaired }
+        var last: Error = GatewayError.unreachable("no address")
+        for base in orderedBases() {
+            let request = makeRequest("POST", base: base, path: ["v1", "speech", "stream"], query: [], body: body,
+                                      headers: ["Accept": "text/event-stream"], authorized: true, timeout: 60)
+            do {
+                let (bytes, response) = try await streamSession.bytes(for: request)
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard status == 200 else {
+                    var errorBody = Data()
+                    for try await byte in bytes.prefix(4096) { errorBody.append(byte) }
+                    throw httpError(status: status, body: errorBody)
+                }
+                preferredBase.withLock { $0 = base }
+                return bytes
+            } catch let error as GatewayError { throw error }
+            catch {
+                try Task.checkCancellation()
+                last = map(error, host: base.host() ?? "")
+                guard Self.shouldTryNextAddress(last) else { throw last }
+            }
+        }
+        throw last
     }
 
     // MARK: Plumbing
