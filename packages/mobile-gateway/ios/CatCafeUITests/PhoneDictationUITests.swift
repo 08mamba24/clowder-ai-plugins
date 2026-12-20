@@ -28,6 +28,9 @@ final class PhoneDictationUITests: XCTestCase {
 
         let mic = app.buttons["macDictation"]
         must(mic, 10, tag: "mic")
+        let field = element("composerField")
+        must(field, 10, tag: "composerField")
+        let draftBefore = (field.value as? String) ?? ""
         let seq = mock.lastSeq()
         mic.tap()
         must(app.buttons["enableSpeechService"], 10, tag: "enable")
@@ -35,9 +38,7 @@ final class PhoneDictationUITests: XCTestCase {
         shot("dictation-01-off")
 
         app.buttons["enableSpeechService"].tap()
-        let field = element("composerField")
-        let preview = NSPredicate(format: "value CONTAINS %@", "Review the reading plan")
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: preview, object: field)], timeout: 10), .completed)
+        waitForPreview(in: field, replacing: draftBefore)
         XCTAssertFalse(app.buttons["composerSend"].isEnabled, "sending waits until dictation stops")
         shot("dictation-02-preview")
 
@@ -96,10 +97,11 @@ final class PhoneDictationUITests: XCTestCase {
 
         let mic = app.buttons["macDictation"]
         must(mic, 10, tag: "mic")
-        mic.tap()
         let field = element("composerField")
-        let preview = NSPredicate(format: "value CONTAINS %@", "Review the reading plan")
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: preview, object: field)], timeout: 10), .completed)
+        must(field, 10, tag: "composerField")
+        let draftBefore = (field.value as? String) ?? ""
+        mic.tap()
+        waitForPreview(in: field, replacing: draftBefore)
 
         mock.call("POST", "dev/speech-prepare", body: ["hold": false])
         must(counted, 10, tag: "document-arrived")
@@ -120,6 +122,13 @@ final class PhoneDictationUITests: XCTestCase {
         must(pause, 10, tag: "resumed")
         XCTAssertEqual(pause.value as? String, "audio-session-playback")
         shot("dictation-05-reading-resumed")
+    }
+
+    /// Dictation is live: the field is locked and shows new words. Compared with the draft before the tap, so a
+    /// draft an earlier test left behind cannot satisfy the wait before the microphone is recording.
+    private func waitForPreview(in field: XCUIElement, replacing draftBefore: String) {
+        let preview = NSPredicate(format: "enabled == false AND value CONTAINS %@ AND value != %@", "Review the reading plan", draftBefore)
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: preview, object: field)], timeout: 10), .completed)
     }
 
     private func pair(with link: String) {
