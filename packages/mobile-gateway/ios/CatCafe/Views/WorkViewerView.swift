@@ -19,7 +19,7 @@ struct WorkViewerScreen: View {
 
     @State private var detail: WorkDetail?
     @State private var activeRevision: Int
-    @State private var htmlContent: String?
+    @State private var textContent: String?
     @State private var imageContent: UIImage?
     @State private var contentLoading = false
     @State private var contentError: String?
@@ -63,6 +63,7 @@ struct WorkViewerScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             topBar
+            ListenBar()
             OfflineBar()
             contentStage
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -135,6 +136,7 @@ struct WorkViewerScreen: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("workViewer")
+        .sheet(isPresented: Bindable(app).showWorkInbox) { TodoPanelSheet() }
     }
 
     // MARK: Top Bar
@@ -204,10 +206,22 @@ struct WorkViewerScreen: View {
             .frame(maxWidth: 230)
 
             Spacer(minLength: 4)
-
+            if (effectiveKind == .html || effectiveKind == .document), let threadId = effectiveThreadId {
+                Button {
+                    app.listening.open(thread: threadId, ref: work.contentRef, revision: activeRevision, title: effectiveTitle,
+                                       catId: effectiveCat?.id, via: app.client)
+                } label: {
+                    Image(systemName: "headphones").frame(width: 34, height: 34)
+                }
+                .accessibilityLabel(app.todo.t("worksPanelCopy.listen"))
+                .accessibilityIdentifier("listenWork")
+            }
+            InboxButton(inWorkViewer: true)
             Menu {
-                Button("全部批注（\(annotations.count)）", systemImage: "pin") {
-                    showAnnotationsList = true
+                if work.contentRef.hasPrefix("work:") {
+                    Button("全部批注（\(annotations.count)）", systemImage: "pin") {
+                        showAnnotationsList = true
+                    }
                 }
                 if let tid = effectiveThreadId {
                     Button("在对话中打开", systemImage: "bubble.left.and.bubble.right") {
@@ -243,6 +257,20 @@ struct WorkViewerScreen: View {
     @ViewBuilder
     private var contentStage: some View {
         switch effectiveKind {
+        case .document:
+            if let text = textContent {
+                ScrollView {
+                    MarkdownView(text: text, fontSize: 16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                }.accessibilityIdentifier("workDocument")
+            } else if let contentError {
+                errorView(contentError)
+            } else {
+                ProgressView()
+            }
+        case .source:
+            EmptyView() // Routed to the original message by AppModel.
         case .html:
             htmlStage
         case .image:
@@ -254,7 +282,7 @@ struct WorkViewerScreen: View {
 
     @ViewBuilder
     private var htmlStage: some View {
-        if let html = htmlContent {
+        if let html = textContent {
             ZStack(alignment: .topTrailing) {
                 HTMLWorkWebView(
                     html: html,
@@ -311,6 +339,7 @@ struct WorkViewerScreen: View {
     private var imageStage: some View {
         if let image = imageContent {
             WorkZoomableImage(image: image)
+                .accessibilityIdentifier("workImage")
                 .background(Palette.surface2)
         } else if contentLoading {
             loadingView("正在加载图片…")
@@ -327,6 +356,7 @@ struct WorkViewerScreen: View {
             GatewayVideoPlayerView(
                 client: client,
                 contentRef: work.contentRef,
+                threadId: effectiveThreadId,
                 revision: activeRevision,
                 mimeType: effectiveMime
             ) { errText in
@@ -501,7 +531,7 @@ struct WorkViewerScreen: View {
         let gen = loadGeneration
         contentLoading = true
         contentError = nil
-        htmlContent = nil
+        textContent = nil
         imageContent = nil
         annotations = []
 
@@ -527,7 +557,7 @@ struct WorkViewerScreen: View {
             guard app.isCurrent(client), gen == loadGeneration else { return }
             app.handle(error)
             if detail == nil {
-                contentError = "没能读取作品详情：\(AppModel.describe(error))"
+                contentError = app.todo.t("workspaceV3Copy.worksUnavailable")
                 return
             }
         }
@@ -537,25 +567,27 @@ struct WorkViewerScreen: View {
 
         // 2. Load read-only annotations in parallel with HTML/image content (never auto-downloads video!).
         async let annotationsTask: WorkAnnotationsResponse? = {
-            try? await client.workAnnotations(work.contentRef, revision: revision, threadId: tid, kind: kind)
+            guard work.contentRef.hasPrefix("work:") else { return nil }
+            return try? await client.workAnnotations(work.contentRef, revision: revision, threadId: tid, kind: kind)
         }()
 
         switch kind {
-        case .html:
+        case .source: return
+        case .document, .html:
             do {
-                let (data, _) = try await client.workContent(work.contentRef, revision: revision, threadId: tid, kind: .html)
+                let (data, _) = try await client.workContent(work.contentRef, revision: revision, threadId: tid, kind: kind)
                 guard app.isCurrent(client), gen == loadGeneration else { return }
                 if let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) {
-                    htmlContent = text
+                    textContent = text
                 } else {
-                    contentError = "这份网页内容无法解码"
+                    contentError = app.todo.t("workspaceV3Copy.worksUnavailable")
                 }
             } catch is CancellationError {
                 return
             } catch {
                 guard app.isCurrent(client), gen == loadGeneration else { return }
                 app.handle(error)
-                contentError = "没能打开这份网页：\(AppModel.describe(error))"
+                contentError = app.todo.t("workspaceV3Copy.worksUnavailable")
             }
 
         case .image:
@@ -817,6 +849,13 @@ struct HTMLWorkWebView: UIViewRepresentable {
         '.cc-pin-badge { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin-left: 3px; border-radius: 999px; border: 1.5px solid #fff; background: #C64545; color: #fff; font: 700 11px/1 -apple-system, sans-serif; vertical-align: middle; box-shadow: 0 1px 4px rgba(0,0,0,0.22); padding: 0; cursor: pointer; }',
         '.cc-pin-badge.cc-resolved { background: #8A867E; }'
       ].join('\\n');
+      // WebKit can render missing glyphs in a Chinese page using only the
+      // system stack. Keep authored typefaces and traditional Chinese intact.
+      var stack = document.body && getComputedStyle(document.body).fontFamily;
+      if (stack && /^(?:-apple-system|system-ui)(?:, *sans-serif)?$/i.test(stack.replace(/['"]/g, '')) &&
+          /^(?:zh|zh-Hans|zh-CN|zh-Hans-CN)$/i.test(document.documentElement.lang)) {
+        style.textContent += '\\nbody { font-family: "PingFang SC", -apple-system, sans-serif; }';
+      }
       document.head && document.head.appendChild(style);
 
       function collapse(s) {
@@ -1133,14 +1172,16 @@ private final class GatewayVideoResourceLoader: NSObject, AVAssetResourceLoaderD
 
     private let client: GatewayClient
     private let contentRef: String
+    private let threadId: String?
     private let revision: Int
     private let mimeType: String
     private let onError: @Sendable (String) -> Void
     private let state = OSAllocatedUnfairLock(initialState: State())
 
-    init(client: GatewayClient, contentRef: String, revision: Int, mimeType: String, onError: @escaping @Sendable (String) -> Void) {
+    init(client: GatewayClient, contentRef: String, threadId: String?, revision: Int, mimeType: String, onError: @escaping @Sendable (String) -> Void) {
         self.client = client
         self.contentRef = contentRef
+        self.threadId = threadId
         self.revision = revision
         self.mimeType = mimeType
         self.onError = onError
@@ -1179,7 +1220,7 @@ private final class GatewayVideoResourceLoader: NSObject, AVAssetResourceLoaderD
             if let info = loadingRequest.contentInformationRequest {
                 var (total, contentType) = state.withLock { ($0.totalLength, $0.resolvedContentType) }
                 if total == nil {
-                    let (data, response) = try await client.workContent(contentRef, revision: revision, kind: .video, range: "bytes=0-1")
+                    let (data, response) = try await client.workContent(contentRef, revision: revision, threadId: threadId, kind: .video, range: "bytes=0-1")
                     guard !Task.isCancelled else { return }
                     let parsed = Self.parseTotalLength(from: response) ?? Int64(data.count)
                     let uti = Self.uti(for: response.mimeType ?? mimeType)
@@ -1213,6 +1254,7 @@ private final class GatewayVideoResourceLoader: NSObject, AVAssetResourceLoaderD
                     let (chunk, response) = try await client.workContent(
                         contentRef,
                         revision: revision,
+                        threadId: threadId,
                         kind: .video,
                         range: "bytes=\(cursor)-\(chunkEnd)"
                     )
@@ -1261,6 +1303,7 @@ private final class GatewayVideoResourceLoader: NSObject, AVAssetResourceLoaderD
 private struct GatewayVideoPlayerView: UIViewControllerRepresentable {
     let client: GatewayClient
     let contentRef: String
+    let threadId: String?
     let revision: Int
     let mimeType: String
     let onError: (String) -> Void
@@ -1275,6 +1318,7 @@ private struct GatewayVideoPlayerView: UIViewControllerRepresentable {
         let loader = GatewayVideoResourceLoader(
             client: client,
             contentRef: contentRef,
+            threadId: threadId,
             revision: revision,
             mimeType: mimeType
         ) { message in

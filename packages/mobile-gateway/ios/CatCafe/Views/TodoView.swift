@@ -24,6 +24,7 @@ struct TodoPanelSheet: View {
     @State private var historyTab: HistoryTab = .history
     @State private var selectedKind: String? = nil
     @State private var expandedRowId: String? = nil
+    @State private var targetId: String?
     @State private var staleExpanded = false
     @State private var quietExpanded = false
 
@@ -36,7 +37,16 @@ struct TodoPanelSheet: View {
             Group {
                 switch section {
                 case .needsMe:
-                    needsMeBody
+                    ScrollViewReader { proxy in
+                        needsMeBody
+                            .task {
+                                guard let id = app.inboxTarget else { return }
+                                targetId = id
+                                expandedRowId = id
+                                await Task.yield()
+                                proxy.scrollTo(id, anchor: .top)
+                            }
+                    }
                 case .handled:
                     handledBody
                 }
@@ -62,6 +72,7 @@ struct TodoPanelSheet: View {
             }
         }
         .onDisappear {
+            app.inboxTarget = nil
             todo.onPanelClose()
         }
     }
@@ -325,8 +336,9 @@ struct TodoPanelSheet: View {
                 switch entry {
                 case .card(let item):
                     TodoDecisionCardView(item: item, onOpenThread: openConversation)
+                        .id(item.id)
                 case .round(let key, let roundItems):
-                    TodoRoundCardView(roundKey: key, items: roundItems, onOpenThread: openConversation)
+                    TodoRoundCardView(roundKey: key, items: roundItems, onOpenThread: openConversation, focusId: targetId)
                 }
             }
         }
@@ -353,6 +365,7 @@ struct TodoPanelSheet: View {
                     onToggleExpand: { toggleExpand(item.id) },
                     onOpenThread: openConversation
                 )
+                .id(item.id)
             }
 
             if !stale.isEmpty {
@@ -870,6 +883,7 @@ struct TodoPanelSheet: View {
 
     private func openConversation(_ threadId: String, _ focusMessageId: String?) {
         dismiss()
+        if app.showWorkInbox { app.presentedWork = nil }
         app.open(conversationId: threadId, title: app.knownConversation(threadId)?.title ?? "", focusMessageId: focusMessageId)
     }
 

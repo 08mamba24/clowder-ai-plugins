@@ -11,7 +11,7 @@ import { FILES_ONLY_TEXT, filesOf, PICTURES_ONLY_TEXT, picturesOf } from './imag
 import { splitBubbles } from './bubbles.js';
 import { processOf, type UpstreamToolEvent } from './process.js';
 import type { ProposalResolutionLookup } from './proposals.js';
-import { splitReply } from './reply-split.js';
+import { splitReply, type ReplyPositions } from './reply-split.js';
 import type { Message, MessageAuthor } from './protocol.js';
 
 export interface UpstreamFrom {
@@ -148,7 +148,8 @@ export function mapMessage(
   const files = filesOf(m.contentBlocks);
   const blocks = [...(pictures ? [pictures] : []), ...(files ? [files] : []), ...blocksOf(m.extra, resolutions)];
   // Markdown stays as written: the app resolves /thread/… and /group/… links itself.
-  const split = cls === 'cat' ? splitReply(m, conversationId) : null;
+  const positions: ReplyPositions = { final: [], earlier: [] };
+  const split = cls === 'cat' ? splitReply(m, conversationId, positions) : null;
   const written = split ? split.text : (m.content ?? '').trim() ? (m.content ?? '') : (quoteAttachment(m)?.comment ?? '');
   // The words the gateway sent with pictures/files alone are not the owner's: the phone shows just the attachments.
   const placeholderOnly =
@@ -175,6 +176,7 @@ export function mapMessage(
     quote,
     blocks,
     earlier,
+    ...(split ? { bodyPositions: positions } : {}),
     bubbles: cls === 'cat' ? splitBubbles(text) : [],
     process: cls === 'cat' ? processOf(earlier, m.toolEvents) : null,
   };

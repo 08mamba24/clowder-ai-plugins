@@ -103,6 +103,7 @@ struct GeneralPickerView: View {
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(Palette.ink)
             Spacer()
+            InboxButton()
             HeaderCircleButton(systemName: "square.and.pencil", accessibilityLabel: "新对话", identifier: "newConversationButton") {
                 app.openNewConversation()
             }

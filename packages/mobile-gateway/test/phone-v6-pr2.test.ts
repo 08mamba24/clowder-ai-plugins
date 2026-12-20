@@ -731,3 +731,79 @@ test('PR2: running entrusted task rejects accept (409 task_running) and stop sur
     },
   );
 });
+
+test('Works skips empty material pages, keeps Markdown, pictures, and current-thread catalogue order', async () => {
+  const threadId = 'thread_demo_reading';
+  const attachment = '/uploads/notes.md';
+  const notes = { shelf: 'work', type: 'file', name: 'notes.md', mime: 'text/markdown', url: attachment,
+    sourceMessageId: 'msg_demo_source', threadId, createdAt: 40, publicationItem: { kind: 'file', index: 0 } };
+  const picture = { shelf: 'work', type: 'image', name: 'cover', url: '/uploads/reading.png', createdAt: 90,
+    threadId, work: { contentRef: 'prepared-media:' + 'd'.repeat(64), ownerRevision: 1 } };
+  const material = { ...picture, shelf: 'material', name: 'private screenshot' };
+  const html = { shelf: 'work', type: 'widget', threadId, name: 'card', createdAt: 30, catalogueTime: 95,
+    work: { contentRef: HTML_REF, ownerRevision: 3, versionCreatedAt: 17 } };
+  const cursors: (string | null)[] = [];
+  await withGateway({
+    worksArtifacts: (url) => {
+      cursors.push(url.searchParams.get('cursor'));
+      return !url.searchParams.has('cursor') ? { artifacts: [material], complete: false, nextCursor: 'page-2' }
+        : { artifacts: [notes], complete: true };
+    },
+    threadWorks: new Map([[threadId, [picture, notes, material, html]]]),
+    media: new Map([[attachment, { type: 'text/markdown', body: Buffer.from('# Reading') }],
+      ['/uploads/reading.png', {type: 'image/png', body: TINY_PNG}]]),
+  }, async ({client, deviceKey}) => {
+    const headers = { authorization: 'Bearer ' + deviceKey };
+    const all = await client.get('/v1/works', headers);
+    assert.deepEqual(cursors, [null, 'page-2']);
+    assert.equal(all.json.works.length, 1);
+    assert.equal(all.json.works[0].kind, 'document');
+    const scoped = await client.get('/v1/works?threadId=' + threadId, headers);
+    assert.deepEqual(scoped.json.works.map((w: {title: string}) => w.title), ['card','cover','notes.md']);
+    assert.equal(scoped.json.works[2].contentRef, all.json.works[0].contentRef);
+    for (const index of [1,2]) {
+      const ref = encodeURIComponent(scoped.json.works[index].contentRef);
+      const path = '/v1/works/' + ref;
+      const query = '?threadId=' + threadId + '&revision=1';
+      assert.equal((await client.get(path+query,headers)).status, 200);
+      const read = await client.get(path+'/content'+query,headers);
+      assert.equal(read.status,200);
+      assert.deepEqual(read.body, index === 1 ? TINY_PNG : Buffer.from('# Reading'));
+      assert.equal((await client.get(path+'/content?threadId=other&revision=1',headers)).status,404);
+    }
+  });
+});
+
+test('A broken Works continuation does not look like an empty catalogue', async () => {
+  await withGateway({ worksArtifacts: () => ({ artifacts: [], complete: false, nextCursor: 'stuck' }) },
+    async ({client,deviceKey}) => {
+      const res = await client.get('/v1/works', { authorization: 'Bearer ' + deviceKey });
+      assert.equal(res.status, 502);
+    });
+});
+
+test('Workspace document links are locators: the raw endpoint only serves media', async () => {
+  const threadId = 'thread_demo_reading';
+  const url = '/api/workspace/file/raw?worktreeId=one&path=docs%2Fplan.md';
+  const item = { shelf: 'work', type: 'file', name: 'plan.md', url, mime: 'text/markdown', threadId, createdAt: 51 };
+  let cut = false;
+  await withGateway({
+    threadWorks: new Map([[threadId, [item]]]),
+    todoRoute: ({ path, query }) => {
+      if (path !== '/api/workspace/file') return;
+      assert.equal(query.get('path'), 'docs/plan.md');
+      assert.equal(query.get('worktreeId'), 'one');
+      return { status: 200, body: { content: '# Plan', mime: 'text/markdown', truncated: cut, binary: false } };
+    },
+  }, async ({ client, deviceKey, upstream }) => {
+    const headers = { authorization: 'Bearer ' + deviceKey };
+    const list = await client.get('/v1/works?threadId=' + threadId, headers);
+    const path = '/v1/works/' + encodeURIComponent(list.json.works[0].contentRef) + '/content?threadId=' + threadId + '&revision=1';
+    const page = await client.get(path, headers);
+    assert.equal(page.status, 200);
+    assert.equal(page.body.toString(), '# Plan');
+    assert.equal(upstream.mediaReads.length, 0);
+    cut = true;
+    assert.equal((await client.get(path, headers)).status, 413);
+  });
+});

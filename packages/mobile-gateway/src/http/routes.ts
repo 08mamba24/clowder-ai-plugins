@@ -26,6 +26,7 @@ import { createHomeRoutes } from './home-routes.js';
 import { createHomeSettingsRoutes } from './home-settings-routes.js';
 import { serveMedia } from './media.js';
 import { createTasksRoutes } from './tasks-routes.js';
+import { serveSpeech } from './speech.js';
 import { createTodoRoutes } from './todo-routes.js';
 import { createWorksRoutes } from './works-routes.js';
 import {
@@ -705,6 +706,9 @@ export function createRoutes(s: RouteServices) {
     // Phone dictation (F124 1372) is matched before any other /v1/speech/ route.
     if (path === '/v1/speech/input' || path.startsWith('/v1/speech/input/')) {
       return serveSpeechInput(s, req, res, path, device, () => requireNotRevoked(device));
+    }
+    if (path.startsWith('/v1/speech/')) {
+      return serveSpeech(s, req, res, path, device, () => requireNotRevoked(device));
     }
     if (method === 'POST' && path === '/v1/devices/watch') return pairWatch(device, req, res);
     if (method === 'GET' && path === '/v1/events') {

@@ -276,7 +276,8 @@ struct TaskDetailView: View {
         .toolbarBackground(Palette.surface1, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                InboxButton()
                 taskMenuButton
             }
         }

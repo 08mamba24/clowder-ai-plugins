@@ -59,34 +59,39 @@ struct RootView: View {
             PairingView(notice: notice, incomingLink: $incomingLink)
         case .paired:
             ZStack(alignment: .leading) {
-                NavigationStack(path: $app.path) {
-                    VStack(spacing: 0) {
-                        Group {
-                            switch app.selectedTab {
-                            case .home:
-                                HomeView()
-                            case .works:
-                                WorksTabView()
-                            case .general:
-                                GeneralTabView()
+                // A full-screen work owns its player. Keep the app's bar out of
+                // the navigation controller's toolbar and accessibility tree.
+                VStack(spacing: 0) {
+                    if app.presentedWork == nil { ListenBar() }
+                    NavigationStack(path: $app.path) {
+                        VStack(spacing: 0) {
+                            Group {
+                                switch app.selectedTab {
+                                case .home:
+                                    HomeView()
+                                case .works:
+                                    WorksTabView()
+                                case .general:
+                                    GeneralTabView()
+                                }
                             }
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                        BottomTabBar(selection: $app.selectedTab)
-                    }
-                    .background(Palette.surface1.ignoresSafeArea())
-                    .toolbar(.hidden, for: .navigationBar)
-                    .navigationDestination(for: Route.self) { route in
-                        switch route {
-                        case .conversation(let id, let focus):
-                            ConversationView(conversationId: id, focusMessageId: focus)
-                        case .group(let id, let name):
-                            GroupView(groupId: id, name: name)
-                        case .newConversation:
-                            NewConversationView()
-                        case .task(let id, let title):
-                            TaskDetailView(taskId: id, initialTitle: title)
+                            BottomTabBar(selection: $app.selectedTab)
+                        }
+                        .background(Palette.surface1.ignoresSafeArea())
+                        .toolbar(.hidden, for: .navigationBar)
+                        .navigationDestination(for: Route.self) { route in
+                            switch route {
+                            case .conversation(let id, let focus):
+                                ConversationView(conversationId: id, focusMessageId: focus)
+                            case .group(let id, let name):
+                                GroupView(groupId: id, name: name)
+                            case .newConversation:
+                                NewConversationView()
+                            case .task(let id, let title):
+                                TaskDetailView(taskId: id, initialTitle: title)
+                            }
                         }
                     }
                 }

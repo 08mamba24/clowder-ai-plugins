@@ -16,7 +16,7 @@ struct LeadReplyView: View {
     let store: ConversationStore
     var highlighted = false
     var onLink: (InAppLink) -> Void
-    var onQuote: ((String) -> Void)? = nil
+    var onQuote: ((QuoteSelection) -> Void)? = nil
     var onChoose: (MessageBlock.Card, MessageBlock.Action) -> Void
 
     var body: some View {
@@ -28,11 +28,12 @@ struct LeadReplyView: View {
             } else if !message.earlier.isEmpty {
                 EarlierFold(message: message)
             }
-            BubbleStack(bubbles: message.leadBubbles, onQuote: onQuote)
+            BubbleStack(bubbles: message.leadBubbles, message: message, onQuote: onQuote)
             ForEach(Array(message.blocks.enumerated()), id: \.offset) { _, block in
                 BlockView(
                     block: block,
                     conversationId: message.conversationId,
+                    sourceMessageId: message.id,
                     authorCat: cat,
                     onLink: onLink,
                     choices: CardView.Choices(
@@ -57,7 +58,6 @@ struct LeadReplyView: View {
         }
         .padding(.horizontal, -10)
         .padding(.vertical, -6)
-        .contextMenu { MessageTextActions(text: message.text, onQuote: onQuote) }
     }
 }
 
@@ -97,13 +97,20 @@ struct NamePlate: View {
 /// One rounded bubble per paragraph, each as wide as its text.
 struct BubbleStack: View {
     let bubbles: [String]
-    var onQuote: ((String) -> Void)? = nil
+    let message: Message
+    var onQuote: ((QuoteSelection) -> Void)? = nil
 
     var body: some View {
         if !bubbles.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(bubbles.enumerated()), id: \.offset) { _, text in
-                    MarkdownView(text: text, fill: false, onQuote: onQuote).bubble()
+                let spans = QuoteSelection.ranges(for: bubbles, in: message.text)
+                ForEach(Array(bubbles.enumerated()), id: \.offset) { index, text in
+                    let handler: ((QuoteSelection) -> Void)? = onQuote.map { quote in
+                        { selected in quote(selected.inParent(spans[index])) }
+                    }
+                    MarkdownView(text: text, fill: false, onQuote: handler)
+                        .bubble()
+                        .contextMenu { MessageTextActions(text: text, onQuote: handler, message: message) }
                 }
             }
         }

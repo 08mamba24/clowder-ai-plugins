@@ -1,6 +1,6 @@
 {
   "v": 1,
-  "version": "d4a0b57ec87de63cbe83257bf75e5fd4d92711fe54bae63f6f28743192ab5bf1",
+  "version": "6e592175d0b35d458823ed1302b5e70018fbc40484a3af7b5bd5196d5b375b35",
   "entries": {
     "approvalEffectCopy.effects.entity-written": {
       "parameters": [],
@@ -2083,6 +2083,122 @@
         ]
       }
     },
+    "composerContextCopy.heldAttachmentsTitle": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "引用未随本次发送"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Attachment not sent"
+      }
+    },
+    "composerContextCopy.heldForCats": {
+      "parameters": [
+        "names"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "已留在输入框，待发给 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "。"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "Kept in the input for "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "."
+          }
+        ]
+      }
+    },
+    "composerContextCopy.heldNotesTitle": {
+      "parameters": [
+        "count"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 处批注未随本次发送"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " "
+          },
+          {
+            "op": "if",
+            "test": {
+              "op": "binary",
+              "kind": "===",
+              "left": {
+                "op": "arg",
+                "index": 0
+              },
+              "right": {
+                "op": "literal",
+                "value": 1
+              }
+            },
+            "yes": {
+              "op": "literal",
+              "value": "comment"
+            },
+            "no": {
+              "op": "literal",
+              "value": "comments"
+            }
+          },
+          {
+            "op": "literal",
+            "value": " not sent"
+          }
+        ]
+      }
+    },
     "composerContextCopy.loading": {
       "parameters": [],
       "zh": {
@@ -2103,6 +2219,17 @@
       "en": {
         "op": "literal",
         "value": "No project"
+      }
+    },
+    "composerContextCopy.notInThisSend": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "不随本次发送"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Not in this send"
       }
     },
     "composerContextCopy.notesFor": {
@@ -2911,6 +3038,61 @@
       "en": {
         "op": "literal",
         "value": "Send to"
+      }
+    },
+    "composerRoutingCopy.singleCatView": {
+      "parameters": [
+        "names"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "当前只看"
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "，这条没 @ 人，会默认发给"
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "Viewing only "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "; this message calls nobody, so it goes to "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
       }
     },
     "composerRoutingCopy.threadPolicy": {
@@ -11944,6 +12126,933 @@
       "en": {
         "op": "literal",
         "value": "Reload canon portraits"
+      }
+    },
+    "listenModeCopy.annotate": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "批注"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Annotate"
+      }
+    },
+    "listenModeCopy.annotateNoConversation": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "先打开一条对话"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Open a conversation first"
+      }
+    },
+    "listenModeCopy.annotateNotQuotable": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "这份文档暂时不能引用"
+      },
+      "en": {
+        "op": "literal",
+        "value": "This document cannot be quoted right now"
+      }
+    },
+    "listenModeCopy.annotateTitle": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "把正在念的这句放进输入框，接着说你的批注"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Quote this sentence into the chat input to add a note"
+      }
+    },
+    "listenModeCopy.buffering": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "缓冲中"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Buffering"
+      }
+    },
+    "listenModeCopy.cacheAll": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "缓存全文"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Cache all"
+      }
+    },
+    "listenModeCopy.cacheAllTitle": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "后台把整篇先合成好，稍后听不卡"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Synthesize the whole document in the background for smooth playback"
+      }
+    },
+    "listenModeCopy.cacheCount": {
+      "parameters": [
+        "cached",
+        "total"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "缓存 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "/"
+          },
+          {
+            "op": "arg",
+            "index": 1
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "Cached "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "/"
+          },
+          {
+            "op": "arg",
+            "index": 1
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      }
+    },
+    "listenModeCopy.cachePopoverSummary": {
+      "parameters": [
+        "cached",
+        "total",
+        "size"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "已缓存 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "/"
+          },
+          {
+            "op": "arg",
+            "index": 1
+          },
+          {
+            "op": "literal",
+            "value": " 句 · "
+          },
+          {
+            "op": "arg",
+            "index": 2
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "/"
+          },
+          {
+            "op": "arg",
+            "index": 1
+          },
+          {
+            "op": "literal",
+            "value": " sentences cached · "
+          },
+          {
+            "op": "arg",
+            "index": 2
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      }
+    },
+    "listenModeCopy.cachePopoverTitle": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "此文档缓存"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Document cache"
+      }
+    },
+    "listenModeCopy.cancelCache": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "取消缓存"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Cancel cache"
+      }
+    },
+    "listenModeCopy.cancelCacheProgress": {
+      "parameters": [
+        "cached",
+        "total"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "取消缓存 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "/"
+          },
+          {
+            "op": "arg",
+            "index": 1
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "Cancel caching "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "/"
+          },
+          {
+            "op": "arg",
+            "index": 1
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      }
+    },
+    "listenModeCopy.cancelCacheTitle": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "停止后台全文缓存"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Stop background full-document caching"
+      }
+    },
+    "listenModeCopy.clearAudio": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "清除此文档的音频"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Clear document audio"
+      }
+    },
+    "listenModeCopy.clearAudioNote": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "不会删除原文、上次听到的位置或倍速设置。"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Keeps the document, last position, and playback speed."
+      }
+    },
+    "listenModeCopy.closeCacheSettings": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "关闭缓存设置"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Close cache settings"
+      }
+    },
+    "listenModeCopy.closeListen": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "关闭听读"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Close listen mode"
+      }
+    },
+    "listenModeCopy.confirmClearAudio": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "确认清理此文档音频"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Confirm clearing document audio"
+      }
+    },
+    "listenModeCopy.errorAudioTruncated": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "本句音频生成提前截断，请重试。"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Audio cut off early. Click Retry to try again."
+      }
+    },
+    "listenModeCopy.errorCacheTruncated": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "本句音频提前截断，未挂为整句可复用缓存，可稍后重试。"
+      },
+      "en": {
+        "op": "literal",
+        "value": "A sentence cut off early and was not cached. Resume caching to retry."
+      }
+    },
+    "listenModeCopy.errorCacheUnverifiedVoice": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "读取端未确认本次参考内容，已完成缓存保留，本句未挂为当前声线缓存。"
+      },
+      "en": {
+        "op": "literal",
+        "value": "The voice reader did not confirm the reference audio, so this sentence was not cached."
+      }
+    },
+    "listenModeCopy.miniControlsLabel": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "听读快捷控制"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Listen mode controls"
+      }
+    },
+    "listenModeCopy.nextSentence": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "下一句"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Next sentence"
+      }
+    },
+    "listenModeCopy.pause": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "暂停"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Pause"
+      }
+    },
+    "listenModeCopy.play": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "播放"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Play"
+      }
+    },
+    "listenModeCopy.playbackRateGroup": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "播放速度"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Playback speed"
+      }
+    },
+    "listenModeCopy.playbackRateOption": {
+      "parameters": [
+        "rate"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 倍速"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "× speed"
+          }
+        ]
+      }
+    },
+    "listenModeCopy.previousSentence": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "上一句"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Previous sentence"
+      }
+    },
+    "listenModeCopy.progressLabel": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "当前句播放进度"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Sentence playback progress"
+      }
+    },
+    "listenModeCopy.resumeCacheProgress": {
+      "parameters": [
+        "cached",
+        "total"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "继续缓存 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "/"
+          },
+          {
+            "op": "arg",
+            "index": 1
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "Resume caching "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "/"
+          },
+          {
+            "op": "arg",
+            "index": 1
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      }
+    },
+    "listenModeCopy.retention30dHint": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "适合近期反复听"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Good for recent re-listens"
+      }
+    },
+    "listenModeCopy.retention30dLabel": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "30 天"
+      },
+      "en": {
+        "op": "literal",
+        "value": "30 days"
+      }
+    },
+    "listenModeCopy.retention7dHint": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "默认 · 按最近使用时间"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Default · from last playback"
+      }
+    },
+    "listenModeCopy.retention7dLabel": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "7 天"
+      },
+      "en": {
+        "op": "literal",
+        "value": "7 days"
+      }
+    },
+    "listenModeCopy.retentionForeverHint": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "除非你主动清理"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Until you clear it"
+      }
+    },
+    "listenModeCopy.retentionForeverLabel": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "永久"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Forever"
+      }
+    },
+    "listenModeCopy.retentionLegend": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "保留音频"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Keep audio"
+      }
+    },
+    "listenModeCopy.retry": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "重试"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Retry"
+      }
+    },
+    "listenModeCopy.returnToDocument": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "返回正文"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Back to doc"
+      }
+    },
+    "listenModeCopy.statusBuffering": {
+      "parameters": [
+        "position"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "正在缓冲 · 第 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 句"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "Buffering · Sentence "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      }
+    },
+    "listenModeCopy.statusError": {
+      "parameters": [
+        "position"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "第 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 句生成失败"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "Sentence "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " failed"
+          }
+        ]
+      }
+    },
+    "listenModeCopy.statusIdle": {
+      "parameters": [
+        "position"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "已停在第 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 句"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "Stopped at sentence "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      }
+    },
+    "listenModeCopy.statusLoading": {
+      "parameters": [
+        "position"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "正在准备第 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 句"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "Preparing sentence "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      }
+    },
+    "listenModeCopy.statusPaused": {
+      "parameters": [
+        "position"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "已暂停 · 第 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 句"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "Paused · Sentence "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      }
+    },
+    "listenModeCopy.statusPausedBuffering": {
+      "parameters": [
+        "position"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "已暂停 · 后台预加载中 · 第 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 句"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "Paused · Preloading · Sentence "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      }
+    },
+    "listenModeCopy.statusPlaying": {
+      "parameters": [
+        "position"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "正在听 · 第 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 句"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "Listening · Sentence "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
       }
     },
     "mailboxEntryCopy.accessibleName": {
@@ -30024,6 +31133,17 @@
         "value": "No works match these filters"
       }
     },
+    "worksPanelCopy.emptyAll": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "还没有作品"
+      },
+      "en": {
+        "op": "literal",
+        "value": "No works yet"
+      }
+    },
     "worksPanelCopy.filters.all": {
       "parameters": [],
       "zh": {
@@ -30241,6 +31361,17 @@
       "en": {
         "op": "literal",
         "value": "Newest first"
+      }
+    },
+    "worksPanelCopy.listen": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "听"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Listen"
       }
     },
     "worksPanelCopy.loadMore": {
@@ -31049,6 +32180,17 @@
             "value": "'s trajectory"
           }
         ]
+      }
+    },
+    "workspaceV3Copy.worksUnavailable": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "作品暂不可读"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Works are unavailable"
       }
     }
   }

@@ -9,7 +9,9 @@ import { query, UpstreamError } from '../upstream/http.js';
 import { HttpError, readJson, sendJson, str, upstreamFailure } from './io.js';
 import type { RouteServices } from './routes.js';
 
-const WORKS_FILTERS: ReadonlySet<string> = new Set(['recent', 'placed', 'html', 'image', 'video']);
+import { catalogueItem, catalogueHeaders, ENTRY_REF, readCatalogueEntry, readCatalogueText, threadCatalogue } from './catalogue-works.js';
+
+const WORKS_FILTERS: ReadonlySet<string> = new Set(['recent', 'placed', 'html', 'image', 'video', 'document']);
 const ALLOWED_RANGE = /^bytes=\d*-\d*(?:,\s*\d*-\d*)*$/;
 const MAX_REVISION = 1_000_000;
 const MAX_SEARCH_PAGES = 5;
@@ -22,6 +24,10 @@ const GONE_STATUS = new Set([403, 404, 410]);
 export interface UpstreamWorkArtifact {
   readonly id?: string;
   readonly artifactRef?: string;
+  readonly url?: string;
+  readonly ref?: string;
+  readonly shelf?: string;
+  readonly publicationItem?: unknown;
   readonly type?: string;
   readonly name?: string;
   readonly mime?: string;
@@ -39,6 +45,7 @@ export interface UpstreamWorkArtifact {
     readonly creatorCatId?: string | null;
     readonly committerCatId?: string | null;
     readonly presentation?: {
+      readonly url?: string;
       readonly type?: string;
       readonly name?: string;
       readonly mime?: string;
@@ -47,6 +54,7 @@ export interface UpstreamWorkArtifact {
 }
 
 interface UpstreamWorksPage {
+  readonly incompleteSources?: boolean;
   readonly artifacts?: readonly UpstreamWorkArtifact[];
   readonly nextCursor?: string;
   readonly complete?: boolean;
@@ -184,7 +192,7 @@ function parseRevision(raw: string | number | null | undefined, required: boolea
 }
 
 function parseKindParam(raw: string | null | undefined): WorkMediaKind | undefined {
-  if (raw === 'html' || raw === 'image' || raw === 'video') return raw;
+  if (raw === 'html' || raw === 'image' || raw === 'video' || raw === 'document') return raw;
   return undefined;
 }
 
@@ -206,7 +214,7 @@ function isAllowedWorkMime(contentType: string | undefined): string | null {
   const mime = contentType.split(';')[0]!.trim().toLowerCase();
   if (
     mime === 'text/html' ||
-    mime === 'text/plain' ||
+    mime === 'text/plain' || mime === 'text/markdown' || mime === 'text/x-markdown' ||
     mime === 'application/pdf' ||
     mime.startsWith('image/') ||
     mime.startsWith('video/') ||
@@ -268,41 +276,24 @@ export async function projectWorkArtifacts(
   const byRef = new Map<string, { summary: WorkSummary; needsVideoCover: boolean }>();
 
   for (const item of artifacts) {
-    const ref = item.work?.contentRef;
-    const rev = item.work?.ownerRevision;
-    if (typeof ref !== 'string' || !WORK_REF.test(ref) || !Number.isSafeInteger(rev) || (rev as number) < 1) {
-      continue;
-    }
+    const threadId = item.threadId ?? fallbackThread?.id ?? '';
+    const entry = catalogueItem(item, threadId);
+    if (!entry) continue;
+    const { contentRef: ref, ownerRevision: rev, kind } = entry;
     const presentation = item.work?.presentation;
     const mime = presentation?.mime ?? item.mime;
-    const rawType = presentation?.type ?? item.type;
-    // Skip non-mobile work types (e.g. PRs, plain code diffs, audio) when projecting Screen 7 works.
-    const kind = workMediaKindOf(mime, rawType);
-    if (
-      rawType &&
-      rawType !== 'widget' &&
-      rawType !== 'image' &&
-      rawType !== 'video' &&
-      !mime?.startsWith('text/html') &&
-      !mime?.startsWith('image/') &&
-      !mime?.startsWith('video/')
-    ) {
-      continue;
-    }
-
-    const currentRev = Math.max(rev as number, Number.isSafeInteger(item.work?.currentOwnerRevision) ? (item.work!.currentOwnerRevision as number) : 0);
+    const currentRev = Math.max(rev, Number.isSafeInteger(item.work?.currentOwnerRevision) ? (item.work?.currentOwnerRevision ?? 0) : 0);
     const title = (presentation?.name ?? item.name ?? '').trim() || '未命名作品';
-    const threadId = item.threadId ?? fallbackThread?.id ?? '';
     const threadTitle =
       item.threadTitle ??
       s.store.threads.get(threadId)?.title ??
       fallbackThread?.title ??
       '未命名对话';
     const catId = item.work?.committerCatId ?? item.work?.creatorCatId ?? item.catId ?? null;
-    const updatedAt = item.work?.versionCreatedAt ?? item.catalogueTime ?? item.createdAt ?? 0;
+    const updatedAt = item.catalogueTime ?? item.createdAt ?? item.work?.versionCreatedAt ?? 0;
     const coverSrc =
       kind === 'image'
-        ? mediaSrc(`/api/content-publications/${encodeURIComponent(ref)}/media/${rev}`)
+        ? mediaSrc(entry.url && ENTRY_REF.test(ref) ? entry.url : `/api/content-publications/${encodeURIComponent(ref)}/media/${rev}`)
         : undefined;
 
     const candidate: WorkSummary = {
@@ -326,7 +317,7 @@ export async function projectWorkArtifacts(
       candidate.ownerRevision > existing.summary.ownerRevision ||
       (candidate.ownerRevision === existing.summary.ownerRevision && candidate.updatedAt > existing.summary.updatedAt)
     ) {
-      byRef.set(ref, { summary: candidate, needsVideoCover: kind === 'video' });
+      byRef.set(ref, { summary: candidate, needsVideoCover: kind === 'video' && WORK_REF.test(ref) });
     }
   }
 
@@ -385,7 +376,7 @@ function mapAnnotations(
 }
 
 function matchesWorkQuery(work: WorkSummary, needle: string): boolean {
-  const kindLabel = work.kind === 'html' ? '网页' : work.kind === 'video' ? '视频' : '图片';
+  const kindLabel = { html: '页面', video: '视频', image: '图片', document: '文档', source: '代码与 PR' }[work.kind];
   const hay = `${work.title}\n${work.threadTitle}\n${work.cat?.name ?? ''}\n${kindLabel}`.toLowerCase();
   return hay.includes(needle);
 }
@@ -435,7 +426,7 @@ export function createWorksRoutes(
   }
 
   function hostQueryForFilter(filter: WorksFilter, cursor?: string): string {
-    const type = filter === 'html' ? 'widget' : filter === 'image' ? 'image' : filter === 'video' ? 'video' : 'all';
+    const type = filter === 'document' ? 'file' : filter === 'html' ? 'widget' : filter === 'image' ? 'image' : filter === 'video' ? 'video' : 'all';
     return query({
       view: 'works',
       read: 'pages',
@@ -567,25 +558,37 @@ export function createWorksRoutes(
     const rawQ = url.searchParams.get('q')?.trim() ?? '';
     const needle = rawQ.toLowerCase();
 
-    const collected: UpstreamWorkArtifact[] = [];
-    let nextCursor: string | undefined = initialCursor;
-    let complete = true;
-    const maxPages = needle ? MAX_SEARCH_PAGES : 1;
-
-    for (let pageIdx = 0; pageIdx < maxPages; pageIdx++) {
-      let page: UpstreamWorksPage;
-      try {
-        page = await s.upstream.json<UpstreamWorksPage>('GET', `/api/artifacts${hostQueryForFilter(filter, nextCursor)}`);
-      } catch (error) {
-        throw upstreamFailure(error);
-      }
-      if (Array.isArray(page.artifacts)) collected.push(...page.artifacts);
-      nextCursor = typeof page.nextCursor === 'string' && page.nextCursor ? page.nextCursor : undefined;
-      complete = Boolean(page.complete ?? !nextCursor);
-      if (!nextCursor || complete) break;
+    const thread = url.searchParams.get('threadId')?.trim();
+    if (thread) {
+      const page = await threadCatalogue(s, thread);
+      const works = await projectWorkArtifacts(s, page.artifacts, { id: thread, title: s.store.threads.get(thread)?.title ?? '' });
+      sendJson(res, 200, { works, total: page.total ?? works.length, complete: true });
+      return;
     }
 
-    let works = await projectWorkArtifacts(s, collected);
+    let works: WorkSummary[] = [];
+    let nextCursor = initialCursor;
+    let incompleteSources = false;
+    const seen = new Set<string>();
+    // Skip empty pages. Bound each request and let the client automatically follow the cursor.
+    for (let i = 0; i < MAX_SEARCH_PAGES; ++i) {
+      if (nextCursor) seen.add(nextCursor);
+      let page: UpstreamWorksPage;
+      try {
+        page = await s.upstream.json<UpstreamWorksPage>('GET', '/api/artifacts' + hostQueryForFilter(filter, nextCursor),
+          undefined, catalogueHeaders);
+      } catch (error) { throw upstreamFailure(error); }
+      nextCursor = page.nextCursor;
+      incompleteSources ||= page.incompleteSources === true;
+      if (!Array.isArray(page.artifacts) ||
+          (page.complete === false && !nextCursor) || (page.complete && nextCursor) ||
+          (nextCursor !== undefined && (typeof nextCursor !== 'string' || !nextCursor || seen.has(nextCursor)))) {
+        throw new HttpError(502, 'upstream_error', 'Could not read works');
+      }
+      works = await projectWorkArtifacts(s, page.artifacts);
+      if (needle) works = works.filter((work) => matchesWorkQuery(work, needle));
+      if (!nextCursor || works.length) break;
+    }
     for (const work of works) {
       rememberWork(work.contentRef, {
         ...(work.threadId ? { threadId: work.threadId } : {}),
@@ -593,18 +596,25 @@ export function createWorksRoutes(
         currentOwnerRevision: work.currentOwnerRevision,
       });
     }
-    if (needle) {
-      works = works.filter((work) => matchesWorkQuery(work, needle));
-    }
     sendJson(res, 200, {
       works,
       ...(nextCursor ? { nextCursor } : {}),
-      complete: !nextCursor && complete,
+      complete: !nextCursor,
+      ...(incompleteSources ? { incompleteSources: true } : {}),
     });
   }
 
   /** `GET /v1/works/:contentRef?revision=&threadId=&kind=` */
   async function workDetail(rawRef: string, url: URL, res: ServerResponse): Promise<void> {
+    if (ENTRY_REF.test(rawRef)) {
+      const threadId = url.searchParams.get('threadId') ?? '';
+      const entry = await readCatalogueEntry(s, rawRef, threadId, parseRevision(url.searchParams.get('revision'), false) ?? 1);
+      const [summary] = await projectWorkArtifacts(s, [entry.item], { id: threadId, title: s.store.threads.get(threadId)?.title ?? '' });
+      if (!summary) throw new HttpError(404, 'work_not_found', 'No such work');
+      sendJson(res, 200, { work: { ...summary, mime: summary.mime ?? '', revisions: [1],
+        contentUrl: workContentUrl(rawRef, 1, { threadId, kind: entry.kind }) } });
+      return;
+    }
     const contentRef = parseContentRef(rawRef);
     const requestedRev = parseRevision(url.searchParams.get('revision'), false);
     const queryThreadId = url.searchParams.get('threadId')?.trim() || undefined;
@@ -694,26 +704,7 @@ export function createWorksRoutes(
   }
 
   async function serveHtmlWorkBody(contentRef: string, revision: number, threadId: string, res: ServerResponse): Promise<void> {
-    let fixed: UpstreamWorkCommandReadBody;
-    try {
-      fixed = await s.upstream.json<UpstreamWorkCommandReadBody>('POST', '/api/works/command', {
-        threadId,
-        command: { action: 'read-body', reference: { contentRef, ownerRevision: revision } },
-      });
-    } catch (error) {
-      if (error instanceof UpstreamError && GONE_STATUS.has(error.status)) {
-        throw new HttpError(404, 'work_not_found', 'No such work version');
-      }
-      throw upstreamFailure(error);
-    }
-    if (
-      fixed.reference?.contentRef !== contentRef ||
-      fixed.reference?.ownerRevision !== revision ||
-      typeof fixed.html !== 'string' ||
-      (fixed.mediaType && fixed.mediaType !== 'text/html')
-    ) {
-      throw new HttpError(502, 'upstream_error', 'Cat Café returned invalid HTML work content');
-    }
+    const fixed = await readHtmlBody(s, contentRef, revision, threadId);
     const bytes = Buffer.from(fixed.html, 'utf8');
     res.writeHead(200, {
       'content-type': 'text/html; charset=utf-8',
@@ -730,7 +721,7 @@ export function createWorksRoutes(
    * - Image/video works stream bytes directly from `/api/content-publications/.../media/...` with `Range` / `206`.
    */
   async function workContent(rawRef: string, url: URL, req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const contentRef = parseContentRef(rawRef);
+    const contentRef = ENTRY_REF.test(rawRef) ? rawRef : parseContentRef(rawRef);
     const revision = parseRevision(url.searchParams.get('revision'), true);
     const queryThreadId = url.searchParams.get('threadId')?.trim() || undefined;
     const queryKind = parseKindParam(url.searchParams.get('kind')?.trim());
@@ -738,7 +729,18 @@ export function createWorksRoutes(
     const knownThreadId = queryThreadId ?? cached?.threadId;
     const knownKind = queryKind ?? cached?.kind;
 
-    if (knownKind === 'html') {
+    const entry = ENTRY_REF.test(contentRef) ? await readCatalogueEntry(s, contentRef, knownThreadId ?? '', revision) : undefined;
+    if (entry && (entry.kind === 'document' || entry.kind === 'html')) {
+      const content = await readCatalogueText(s, entry.url);
+      res.writeHead(200, {
+        'content-type': entry.kind === 'html' ? 'text/html; charset=utf-8' : 'text/markdown; charset=utf-8',
+        'cache-control': 'private, no-store',
+        'x-content-type-options': 'nosniff',
+      });
+      res.end(content);
+      return;
+    }
+    if (!entry && knownKind === 'html') {
       const threadId = knownThreadId ?? (await locateWorkHintViaArtifacts(contentRef, 'widget'))?.threadId;
       if (!threadId) {
         throw new HttpError(400, 'bad_request', 'threadId is required to read HTML work content');
@@ -758,7 +760,7 @@ export function createWorksRoutes(
     };
     res.on('close', onClose);
 
-    const upstreamPath = `/api/content-publications/${encodeURIComponent(contentRef)}/media/${revision}`;
+    const upstreamPath = entry?.url ?? `/api/content-publications/${encodeURIComponent(contentRef)}/media/${revision}`;
     let opened;
     try {
       opened = await s.upstream.openStream(upstreamPath, {
@@ -774,7 +776,7 @@ export function createWorksRoutes(
     }
 
     const { status, headers, stream, close } = opened;
-    if (status === 400 || status === 415) {
+    if (!entry && (status === 400 || status === 415)) {
       close();
       res.off('close', onClose);
       const threadId = knownThreadId ?? (await locateWorkHintViaArtifacts(contentRef, 'widget'))?.threadId;
@@ -1166,4 +1168,28 @@ export function createWorksRoutes(
   }
 
   return { listWorks, workDetail, workContent, getAnnotations, createAnnotation };
+}
+
+export async function readHtmlBody(s: RouteServices, contentRef: string, revision: number, threadId: string) {
+  let fixed: UpstreamWorkCommandReadBody;
+  try {
+    fixed = await s.upstream.json<UpstreamWorkCommandReadBody>('POST', '/api/works/command', {
+      threadId,
+      command: { action: 'read-body', reference: { contentRef, ownerRevision: revision } },
+    });
+  } catch (error) {
+    if (error instanceof UpstreamError && GONE_STATUS.has(error.status)) {
+      throw new HttpError(404, 'work_not_found', 'No such work version');
+    }
+    throw upstreamFailure(error);
+  }
+  if (
+    fixed.reference?.contentRef !== contentRef ||
+    fixed.reference?.ownerRevision !== revision ||
+    typeof fixed.html !== 'string' ||
+    (fixed.mediaType && fixed.mediaType !== 'text/html')
+  ) {
+    throw new HttpError(502, 'upstream_error', 'Cat Café returned invalid HTML work content');
+  }
+  return { html: fixed.html };
 }

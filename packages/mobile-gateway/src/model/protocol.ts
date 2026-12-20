@@ -198,7 +198,7 @@ export interface CardLink {
   readonly groupId?: string;
 }
 
-export type WorkMediaKind = 'html' | 'image' | 'video';
+export type WorkMediaKind = 'html' | 'image' | 'video' | 'document' | 'source';
 
 export interface WorkBlock {
   readonly kind: 'work';
@@ -238,7 +238,7 @@ export type MessageBlock =
   | { readonly kind: 'files'; readonly items: readonly FileItem[] }
   | { readonly kind: 'unsupported'; readonly title: string };
 
-export type WorksFilter = 'recent' | 'placed' | 'html' | 'image' | 'video';
+export type WorksFilter = 'recent' | 'placed' | 'html' | 'image' | 'video' | 'document';
 
 export interface WorkSummary {
   readonly contentRef: string;
@@ -363,6 +363,7 @@ export interface Message {
   /** Earlier parts of a cat reply (the web's 收进执行记录 split); empty for everything else. */
   readonly earlier: ReadonlyArray<{ readonly text: string }>;
   /** The final text as bubbles for the lead presentation (cat replies); empty for everything else. */
+  readonly bodyPositions?: import('./reply-split.js').ReplyPositions;
   readonly bubbles: readonly string[];
   /** The folded process card (cat replies with earlier parts or tool calls); null otherwise. */
   readonly process: MessageProcess | null;

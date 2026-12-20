@@ -114,6 +114,10 @@ test('gateway end to end against a fake Cat Café', async (t) => {
     assert.deepEqual(res.body.children, { total: 1, running: 1 });
     const last = res.body.messages.at(-1);
     assert.deepEqual([last.text, last.earlier], ['示例：看完了，都接上了。', [{ text: '示例：我先去看一眼。' }]]);
+    assert.deepEqual(last.bodyPositions, {
+      final: [{ start: 0, end: '示例：看完了，都接上了。'.length, source: '示例：我先去看一眼。\n\n'.length }],
+      earlier: [0],
+    });
     assert.deepEqual([last.bubbles, last.process], [['示例：看完了，都接上了。'], { toolCalls: 1, durationMs: 2000, brief: ['示例：我先去看一眼。'] }]);
     assert.deepEqual([res.body.processView, res.body.draft], ['brief', { text: '', revision: 0 }]);
     assert.ok(!JSON.stringify(res.body).includes('参数不该到手机'));
