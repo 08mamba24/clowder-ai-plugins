@@ -143,20 +143,6 @@ struct ComposerBar: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
-            if let notice = dictation.notice {
-                HStack {
-                    Text(notice.hasPrefix("mobile.") ? app.todo.mobileText(notice) : app.todo.t(notice))
-                        .font(Fonts.rowSub).foregroundStyle(Palette.muted)
-                    if dictation.canEnable {
-                        Button(app.todo.t("connectionCopy.open")) { dictate(enable: true) }
-                            .accessibilityIdentifier("enableSpeechService")
-                    }
-                }.padding(.horizontal, 18)
-            } else if dictation.state != .idle {
-                Text(dictationStatus)
-                    .font(Fonts.meta).foregroundStyle(Palette.muted).padding(.horizontal, 18)
-                    .accessibilityIdentifier("dictationStatus")
-            }
             composerBox
                 .padding(.horizontal, 12)
         }
@@ -313,6 +299,29 @@ struct ComposerBar: View {
                 .padding(.leading, 8)
                 .padding(.bottom, 2)
                 .accessibilityIdentifier("composerBusy")
+            } else if let notice = dictation.notice {
+                // Inside the box like the other status lines, so it never floats over the conversation.
+                HStack(spacing: 10) {
+                    Text(notice.hasPrefix("mobile.") ? app.todo.mobileText(notice) : app.todo.t(notice))
+                        .foregroundStyle(Palette.muted)
+                    if dictation.canEnable {
+                        Button(app.todo.t("connectionCopy.open")) { dictate(enable: true) }
+                            .buttonStyle(.plain)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(Palette.primary)
+                            .accessibilityIdentifier("enableSpeechService")
+                    }
+                }
+                .font(Fonts.meta)
+                .padding(.leading, 8)
+                .padding(.bottom, 2)
+            } else if dictation.state != .idle {
+                Text(dictationStatus)
+                    .font(Fonts.meta)
+                    .foregroundStyle(Palette.muted)
+                    .padding(.leading, 8)
+                    .padding(.bottom, 2)
+                    .accessibilityIdentifier("dictationStatus")
             } else if offline {
                 Text(app.todo.mobileText(hasContent ? "mobile.offline.localDraft" : "mobile.offline.connectToSend"))
                     .font(Fonts.meta)
