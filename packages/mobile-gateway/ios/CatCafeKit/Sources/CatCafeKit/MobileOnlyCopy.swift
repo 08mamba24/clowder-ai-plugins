@@ -41,6 +41,54 @@ public struct MobileCopyEntry: Sendable, Hashable {
 public enum MobileOnlyCopy {
     public static let allEntries: [MobileCopyEntry] = [
         MobileCopyEntry(
+            key: "mobile.input.off",
+            platform: .ios,
+            scene: "Mac speech recognizer is off when the phone microphone is tapped",
+            reason: "The phone records with its own microphone and dictates through the speech recognizer on the paired Mac.",
+            zh: "家里的语音识别没开",
+            en: "Speech recognition on your Mac is off"
+        ),
+        MobileCopyEntry(
+            key: "mobile.input.starting",
+            platform: .ios,
+            scene: "Phone turned on the Mac speech recognizer and waits for the model to load",
+            reason: "The phone records with its own microphone and dictates through the speech recognizer on the paired Mac.",
+            zh: "正在打开家里的语音识别…",
+            en: "Turning on speech recognition on your Mac…"
+        ),
+        MobileCopyEntry(
+            key: "mobile.input.missing",
+            platform: .ios,
+            scene: "The paired Mac has no speech recognizer installed",
+            reason: "The phone records with its own microphone and dictates through the speech recognizer on the paired Mac.",
+            zh: "家里的 Mac 还没装语音识别",
+            en: "Speech recognition is not installed on your Mac"
+        ),
+        MobileCopyEntry(
+            key: "mobile.input.unreachable",
+            platform: .ios,
+            scene: "The paired Mac cannot be reached to transcribe a recording",
+            reason: "The phone records with its own microphone and dictates through the speech recognizer on the paired Mac.",
+            zh: "家里的 Mac 没连上，现在不能听写",
+            en: "Cannot reach your Mac for dictation"
+        ),
+        MobileCopyEntry(
+            key: "mobile.input.error",
+            platform: .ios,
+            scene: "Transcription failed while the Mac is online",
+            reason: "The phone records with its own microphone and dictates through the speech recognizer on the paired Mac.",
+            zh: "语音没转好，请重试",
+            en: "Couldn’t transcribe. Try again."
+        ),
+        MobileCopyEntry(
+            key: "mobile.input.permission",
+            platform: .ios,
+            scene: "iOS declined the app microphone request",
+            reason: "The phone records with its own microphone and dictates through the speech recognizer on the paired Mac.",
+            zh: "请在系统设置里允许使用麦克风",
+            en: "Allow microphone access in Settings"
+        ),
+        MobileCopyEntry(
             key: "mobile.home.snoozeWaitingPreview",
             platform: .ios,
             scene: "One-tap action for all items in the compact Home waiting preview",

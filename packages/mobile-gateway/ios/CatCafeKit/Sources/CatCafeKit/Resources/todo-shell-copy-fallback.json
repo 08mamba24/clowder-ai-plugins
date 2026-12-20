@@ -1,6 +1,6 @@
 {
   "v": 1,
-  "version": "8648cbfc21b2b2606bdd61c0f47db1b0aa44f0c1132bbac6fc4f80fddd6413f6",
+  "version": "d4a0b57ec87de63cbe83257bf75e5fd4d92711fe54bae63f6f28743192ab5bf1",
   "entries": {
     "approvalEffectCopy.effects.entity-written": {
       "parameters": [],
@@ -3112,6 +3112,17 @@
             "value": ""
           }
         ]
+      }
+    },
+    "connectionCopy.open": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "打开"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Open"
       }
     },
     "conversationViewCopy.chatContentAria": {
@@ -18314,6 +18325,39 @@
       "en": {
         "op": "literal",
         "value": "Text"
+      }
+    },
+    "microphoneCopy.noTranscript": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "这段录音没转出文字"
+      },
+      "en": {
+        "op": "literal",
+        "value": "No text was transcribed from this recording"
+      }
+    },
+    "microphoneCopy.opening": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "正在打开麦克风…"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Opening microphone…"
+      }
+    },
+    "microphoneCopy.recording": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "正在听写"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Dictating"
       }
     },
     "newConversationCopy.allWorks": {

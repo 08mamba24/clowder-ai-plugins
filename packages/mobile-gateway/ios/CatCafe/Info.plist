@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>点话筒后，把这段语音交给配对的 Mac 转成可编辑的草稿。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Cat Café 要连到你家里那台 Mac 上的 Cat Café，才能和猫猫说话、看它们在干什么。只连你扫码配对过的那台。</string>
 	<key>NSCameraUsageDescription</key>
