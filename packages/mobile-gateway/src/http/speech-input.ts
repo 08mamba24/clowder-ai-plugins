@@ -57,8 +57,23 @@ export async function serveSpeechInput(
       const audio = str(body.audio, MAX_AUDIO_CHARS);
       if (!audio) throw new HttpError(400, 'bad_request', 'Missing recording');
       check();
-      const result = await s.upstream.json<{ text?: unknown }>('POST', '/api/voice-input/transcribe', { audio }, writeHeaders);
-      return sendJson(res, 200, { text: typeof result.text === 'string' ? result.text : '' });
+      // The phone gives up on a window when dictation stops, the app leaves, or its own timeout passes.
+      // Cancel the request to the Mac then, so its recognizer stops this window too, and answer nothing.
+      const abort = new AbortController();
+      const onClose = () => {
+        if (!res.writableEnded) abort.abort();
+      };
+      res.on('close', onClose);
+      try {
+        const result = await s.upstream.json<{ text?: unknown }>('POST', '/api/voice-input/transcribe', { audio }, writeHeaders, abort.signal);
+        if (abort.signal.aborted) return;
+        return sendJson(res, 200, { text: typeof result.text === 'string' ? result.text : '' });
+      } catch (error) {
+        if (abort.signal.aborted) return;
+        throw error;
+      } finally {
+        res.off('close', onClose);
+      }
     }
     throw new HttpError(404, 'not_found', 'Unknown speech input operation');
   } catch (error) {

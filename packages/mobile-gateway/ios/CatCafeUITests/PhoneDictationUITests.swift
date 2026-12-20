@@ -44,7 +44,9 @@ final class PhoneDictationUITests: XCTestCase {
         mic.tap()
         let editable = NSPredicate(format: "enabled == true")
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: editable, object: field)], timeout: 8), .completed)
-        field.tap()
+        // Stopping hands the draft back with the keyboard up and the caret after the dictated words:
+        // the owner keeps typing without tapping the field first.
+        must(app.keyboards.firstMatch, 5, tag: "keyboard")
         field.typeText(" when ready")
         XCTAssertTrue((field.value as? String)?.contains("Review the reading plan when ready") == true)
         shot("dictation-03-edit")

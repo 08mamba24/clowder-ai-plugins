@@ -202,8 +202,9 @@ final class MacDictation {
         network?.cancel()
         network = nil
         releaseMicrophone()
-        if save && !preview.isEmpty { insert?(preview) }
-        timing?.finish(accepted: save && !preview.isEmpty && notice == nil)
+        let words = save ? preview : ""
+        let deliver = insert
+        timing?.finish(accepted: !words.isEmpty && notice == nil)
         timing = nil
         insert = nil
         self.notice = notice
@@ -214,5 +215,7 @@ final class MacDictation {
         confirmed = ""
         preview = ""
         detected = false
+        // Last, once the field is editable again and shows no preview: the words join the draft there.
+        if !words.isEmpty { deliver?(words) }
     }
 }

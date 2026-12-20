@@ -348,8 +348,12 @@ struct ComposerBar: View {
         let current = app.client
         dictation.begin(app: app, enable: enable) { result in
             guard let current, app.isCurrent(current) else { return }
-            text = Self.appending(result, to: text)
-            focused.wrappedValue = true
+            // The draft keeps going after the dictated words: the caret waits at the end, keyboard up.
+            let joined = Self.appending(result, to: text)
+            text = joined
+            selectionText = joined
+            selection = TextSelection(insertionPoint: joined.endIndex)
+            DispatchQueue.main.async { focused.wrappedValue = true }
         }
     }
 
