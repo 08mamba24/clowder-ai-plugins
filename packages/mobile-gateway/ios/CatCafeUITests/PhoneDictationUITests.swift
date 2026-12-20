@@ -57,6 +57,71 @@ final class PhoneDictationUITests: XCTestCase {
         XCTAssertTrue(posts.contains { $0.path.hasSuffix("/speech/input/transcribe") })
     }
 
+    /// Reading a work aloud waits for its document from the Mac. Dictation started meanwhile pauses it:
+    /// when the document arrives during dictation it stays paused and leaves the audio session alone,
+    /// and after dictation the owner resumes it explicitly.
+    func testDictationKeepsAWorkStillLoadingForReadingPaused() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let link = env["CATCAFE_PAIR_LINK"], !link.isEmpty else {
+            throw XCTSkip("Start DevMock/mock_gateway.py and pass TEST_RUNNER_CATCAFE_PAIR_LINK.")
+        }
+        screenshotDir = env["CATCAFE_SCREENSHOT_DIR"]
+        continueAfterFailure = false
+        mock = try XCTUnwrap(MockGateway(link: link))
+        mock.call("POST", "dev/learning", body: ["interruptWorks": false])
+        mock.call("POST", "dev/speech-input", body: ["ready": true])
+        mock.call("POST", "dev/speech-prepare", body: ["hold": true])
+        defer { mock.call("POST", "dev/speech-prepare", body: ["hold": false]) }
+        app = XCUIApplication()
+        app.launchEnvironment["CATCAFE_TEST_PCM"] = "1"
+        app.launchEnvironment["CATCAFE_UI_LANGUAGE"] = "zh"
+        app.launch()
+        if element("pairLinkField").waitForExistence(timeout: 5) { pair(with: link) }
+        must(element("star-thread_demo_main"), 20, tag: "home")
+        element("star-thread_demo_main").tap()
+
+        let works = app.buttons["conversationWorks"]
+        must(works, 10, tag: "works")
+        works.tap()
+        let document = element("workRow-entry:" + String(repeating: "dd44", count: 16))
+        must(document, 10, tag: "document")
+        document.tap()
+        must(app.buttons["listenWork"], 10, tag: "listenWork")
+        app.buttons["listenWork"].tap()
+        app.buttons["workViewerClose"].tap()
+        must(element("listenBar"), 10, tag: "listenBar")
+        // The bar counts sentences ("1/8") only once the document has arrived.
+        let counted = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", "/8")).firstMatch
+        XCTAssertFalse(counted.exists, "the document is still held by the Mac")
+
+        let mic = app.buttons["macDictation"]
+        must(mic, 10, tag: "mic")
+        mic.tap()
+        let field = element("composerField")
+        let preview = NSPredicate(format: "value CONTAINS %@", "Review the reading plan")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: preview, object: field)], timeout: 10), .completed)
+
+        mock.call("POST", "dev/speech-prepare", body: ["hold": false])
+        must(counted, 10, tag: "document-arrived")
+        let play = app.buttons["listen-play"]
+        must(play, 5, tag: "still-paused")
+        XCTAssertFalse(app.buttons["listen-pause"].exists, "the document arrived during dictation and stays paused")
+        XCTAssertEqual(play.value as? String, "audio-session-idle", "playback does not take the audio session back")
+        shot("dictation-04-reading-held")
+
+        mic.tap()
+        let editable = NSPredicate(format: "enabled == true")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: editable, object: field)], timeout: 8), .completed)
+        XCTAssertTrue(play.exists, "stopping dictation does not resume reading by itself")
+        XCTAssertEqual(play.value as? String, "audio-session-idle")
+
+        play.tap()
+        let pause = app.buttons["listen-pause"]
+        must(pause, 10, tag: "resumed")
+        XCTAssertEqual(pause.value as? String, "audio-session-playback")
+        shot("dictation-05-reading-resumed")
+    }
+
     private func pair(with link: String) {
         if let url = URL(string: link) {
             app.open(url)

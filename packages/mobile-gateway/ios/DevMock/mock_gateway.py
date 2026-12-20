@@ -389,6 +389,7 @@ class State:
         self.created_by_client_id = {}  # clientId -> Conversation
         self.full_page_cids = set()     # dev: conversations whose GET returns all messages (e.g. 250-msg scroll test)
         self.speech_ready = False       # phone dictation: whether the Mac recognizer is on
+        self.prepare_gate = None        # threading.Event: /v1/speech/prepare waits for it while set
         self.listen_position = {}
         self.learning = False
         self.continuation = None
@@ -2515,6 +2516,14 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["dev", "speech-input"]:
             STATE.speech_ready = bool(body.get("ready", False))
             return self.send_json(200, {"ready": STATE.speech_ready})
+        if parts == ["dev", "speech-prepare"]:
+            # {"hold": true}: listening documents wait; {"hold": false}: release them.
+            if body.get("hold"):
+                STATE.prepare_gate = threading.Event()
+            elif STATE.prepare_gate is not None:
+                STATE.prepare_gate.set()
+                STATE.prepare_gate = None
+            return self.send_json(200, {"hold": STATE.prepare_gate is not None})
         if not self.authorized():
             return
         if parts == ["v1", "speech", "input", "start"]:
@@ -2531,6 +2540,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.error(400, "bad_request", "The Mac could not read this recording")
             return self.send_json(200, {"text": "Review the reading plan"})
         if parts == ["v1", "speech", "prepare"]:
+            gate = STATE.prepare_gate
+            if gate is not None:
+                gate.wait(timeout=30)
             source = body["contentRef"]
             return self.send_json(200, {
                 "identity": {"projectPath": "demo", "relativePath": source, "contentDigest": "demo"},

@@ -31,7 +31,8 @@ final class ListeningPlayer {
     private var resumeOffset: Double = 0
     private var persisted = false
     private var commands: [(MPRemoteCommand, Any)] = []
-    private var sessionActive = false
+    /// Whether this player holds the audio session for playback; resume() takes it, a paused start does not.
+    private(set) var sessionActive = false
     private var interruptions: Task<Void, Never>?
 
     func read(_ text: String, as catId: String?, title: String, via client: GatewayClient?) {
