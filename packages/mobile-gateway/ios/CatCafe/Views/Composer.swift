@@ -51,6 +51,8 @@ struct ComposerBar: View {
     @State private var preparing = 0
     @State private var selection: TextSelection?
     @State private var selectionText = ""
+    /// Set when dictated words reach the draft; focus follows once the field shows as editable again.
+    @State private var focusAfterDictation = false
     @State private var dictation = MacDictation()
     @Environment(\.scenePhase) private var scenePhase
 
@@ -169,6 +171,12 @@ struct ComposerBar: View {
         }
         .onChange(of: text) { _, newValue in
             if selectionText != newValue { selection = nil }
+        }
+        .onChange(of: focusAfterDictation) { _, pending in
+            guard pending else { return }
+            focusAfterDictation = false
+            // This update already shows the field enabled; focus it once that is on screen.
+            DispatchQueue.main.async { focused.wrappedValue = true }
         }
         .animation(.easeOut(duration: 0.16), value: activeMention?.options.map(\.id))
         .animation(.easeOut(duration: 0.16), value: quote)
@@ -353,7 +361,7 @@ struct ComposerBar: View {
             text = joined
             selectionText = joined
             selection = TextSelection(insertionPoint: joined.endIndex)
-            DispatchQueue.main.async { focused.wrappedValue = true }
+            focusAfterDictation = true
         }
     }
 
