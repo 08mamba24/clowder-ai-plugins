@@ -19,6 +19,8 @@ const namespaces = new Set([
   'workConversationCopy', 'worksPanelCopy', 'workspaceToolsCopy',
 ]);
 const individualKeys = new Set([
+  // Phone dictation (F124 1372) reuses the desktop microphone wording.
+  'connectionCopy.open', 'microphoneCopy.noTranscript', 'microphoneCopy.opening', 'microphoneCopy.recording',
   'memorySearchWords.close', 'trajectoryCopy.error', 'trajectoryCopy.hidden',
   'trajectoryCopy.running', 'trajectoryCopy.tool',
 

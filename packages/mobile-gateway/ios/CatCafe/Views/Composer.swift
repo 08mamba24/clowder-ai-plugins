@@ -51,6 +51,10 @@ struct ComposerBar: View {
     @State private var preparing = 0
     @State private var selection: TextSelection?
     @State private var selectionText = ""
+    /// Set when dictated words reach the draft; focus follows once the field shows as editable again.
+    @State private var focusAfterDictation = false
+    @State private var dictation = MacDictation()
+    @Environment(\.scenePhase) private var scenePhase
 
     private var hasAttachmentsSupport: Bool { onPick != nil || onPickFile != nil }
 
@@ -74,7 +78,7 @@ struct ComposerBar: View {
     }
 
     private var canSend: Bool {
-        !offline && !busy && hasContent && routing != .checking && preparing == 0
+        dictation.state == .idle && !offline && !busy && hasContent && routing != .checking && preparing == 0
             && pictureSurplus == 0 && fileSurplus == 0 && totalSurplus == 0 && !bodyTooLarge
     }
 
@@ -144,11 +148,21 @@ struct ComposerBar: View {
         }
         .padding(.top, 6)
         .padding(.bottom, 6)
+        .onDisappear { dictation.finish(notice: nil) }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { dictation.end() }
+        }
         .onChange(of: selection) { _, _ in
             selectionText = text
         }
         .onChange(of: text) { _, newValue in
             if selectionText != newValue { selection = nil }
+        }
+        .onChange(of: focusAfterDictation) { _, pending in
+            guard pending else { return }
+            focusAfterDictation = false
+            // This update already shows the field enabled; focus it once that is on screen.
+            DispatchQueue.main.async { focused.wrappedValue = true }
         }
         .animation(.easeOut(duration: 0.16), value: activeMention?.options.map(\.id))
         .animation(.easeOut(duration: 0.16), value: quote)
@@ -238,7 +252,8 @@ struct ComposerBar: View {
             }
             HStack(alignment: .bottom, spacing: 8) {
                 if hasAttachmentsSupport { plusButton }
-                TextField(placeholder, text: $text, selection: $selection, axis: .vertical)
+                TextField(placeholder, text: fieldText, selection: $selection, axis: .vertical)
+                    .disabled(dictation.state == .recording || dictation.state == .finishing)
                     .font(.system(size: 16))
                     .foregroundStyle(Palette.ink)
                     .tint(Palette.primary)
@@ -248,6 +263,20 @@ struct ComposerBar: View {
                     .padding(.leading, hasAttachmentsSupport ? 2 : 8)
                     .accessibilityLabel(placeholder)
                     .accessibilityIdentifier("composerField")
+                Button {
+                    if dictation.state == .recording { dictation.end() }
+                    else if dictation.state == .starting { dictation.cancel() }
+                    else { dictate(enable: false) }
+                } label: {
+                    Image(systemName: dictation.state == .idle ? "mic" : "stop.fill")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(dictation.state == .idle ? Palette.ink : Palette.primary)
+                        .frame(width: 36, height: 38).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(dictation.state == .finishing || busy)
+                .accessibilityLabel(app.todo.t(dictation.state == .idle ? "chatComposerCopy.voice" : "chatComposerCopy.stopRecording"))
+                .accessibilityIdentifier("macDictation")
                 Button(action: send) {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 16, weight: .semibold))
@@ -270,6 +299,29 @@ struct ComposerBar: View {
                 .padding(.leading, 8)
                 .padding(.bottom, 2)
                 .accessibilityIdentifier("composerBusy")
+            } else if let notice = dictation.notice {
+                // Inside the box like the other status lines, so it never floats over the conversation.
+                HStack(spacing: 10) {
+                    Text(notice.hasPrefix("mobile.") ? app.todo.mobileText(notice) : app.todo.t(notice))
+                        .foregroundStyle(Palette.muted)
+                    if dictation.canEnable {
+                        Button(app.todo.t("connectionCopy.open")) { dictate(enable: true) }
+                            .buttonStyle(.plain)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(Palette.primary)
+                            .accessibilityIdentifier("enableSpeechService")
+                    }
+                }
+                .font(Fonts.meta)
+                .padding(.leading, 8)
+                .padding(.bottom, 2)
+            } else if dictation.state != .idle {
+                Text(dictationStatus)
+                    .font(Fonts.meta)
+                    .foregroundStyle(Palette.muted)
+                    .padding(.leading, 8)
+                    .padding(.bottom, 2)
+                    .accessibilityIdentifier("dictationStatus")
             } else if offline {
                 Text(app.todo.mobileText(hasContent ? "mobile.offline.localDraft" : "mobile.offline.connectToSend"))
                     .font(Fonts.meta)
@@ -286,7 +338,44 @@ struct ComposerBar: View {
         .shadow(color: Palette.ink.opacity(0.08), radius: 14, y: 6)
     }
 
+    private var dictationStatus: String {
+        if dictation.enabling { return app.todo.mobileText("mobile.input.starting") }
+        switch dictation.state {
+        case .starting: return app.todo.t("microphoneCopy.opening")
+        case .recording: return app.todo.t("microphoneCopy.recording")
+        case .finishing, .idle: return app.todo.t("chatComposerCopy.transcribing")
+        }
+    }
+
+    /// Dictated words follow the draft; two Latin words get a space between them.
+    private static func appending(_ piece: String, to draft: String) -> String {
+        guard let last = draft.last, let first = piece.first else { return draft + piece }
+        let latin = { (c: Character) in c.isASCII && (c.isLetter || c.isNumber) }
+        return draft + (latin(last) && latin(first) ? " " : "") + piece
+    }
+
+    private var fieldText: Binding<String> {
+        Binding(
+            get: { Self.appending(dictation.preview, to: text) },
+            set: { if dictation.state == .idle || dictation.state == .starting { text = $0 } }
+        )
+    }
+
+    private func dictate(enable: Bool) {
+        let current = app.client
+        dictation.begin(app: app, enable: enable) { result in
+            guard let current, app.isCurrent(current) else { return }
+            // The draft keeps going after the dictated words: the caret waits at the end, keyboard up.
+            let joined = Self.appending(result, to: text)
+            text = joined
+            selectionText = joined
+            selection = TextSelection(insertionPoint: joined.endIndex)
+            focusAfterDictation = true
+        }
+    }
+
     private func send() {
+        guard dictation.state == .idle else { return }
         guard canSend else { return }
         onSend()
     }

@@ -33,6 +33,9 @@ struct ListenBar: View {
                         control(audio.paused ? "play.fill" : "pause.fill", audio.paused ? "play" : "pause") {
                             audio.paused ? audio.resume() : audio.pause()
                         }
+                        #if DEBUG
+                        .accessibilityValue(audio.sessionActive ? "audio-session-playback" : "audio-session-idle")
+                        #endif
                         control("forward.end.fill", "nextSentence") { audio.move(1) }.disabled(audio.index + 1 >= audio.count)
                         if audio.count > 1 {
                             Slider(value: Binding(get: { dragging ?? Double(audio.index) }, set: { dragging = $0 }),

@@ -388,6 +388,8 @@ class State:
         self.groups = {}              # id -> (info, [conversation ids])
         self.created_by_client_id = {}  # clientId -> Conversation
         self.full_page_cids = set()     # dev: conversations whose GET returns all messages (e.g. 250-msg scroll test)
+        self.speech_ready = False       # phone dictation: whether the Mac recognizer is on
+        self.prepare_gate = None        # threading.Event: /v1/speech/prepare waits for it while set
         self.listen_position = {}
         self.learning = False
         self.continuation = None
@@ -2289,6 +2291,8 @@ class Handler(BaseHTTPRequestHandler):
             if not orig:
                 return self.error(404, "proposal_not_found", "Proposal not found")
             return self.send_json(200, {"proposalId": parts[2], "decisionDigest": orig.get("decisionDigest", "")})
+        if parts == ["v1", "speech", "input"]:
+            return self.send_json(200, {"installed": True, "ready": STATE.speech_ready, "starting": False})
         if parts == ["v1", "works"]:
             return self.list_works(query)
         if len(parts) >= 3 and parts[:2] == ["v1", "works"]:
@@ -2509,9 +2513,36 @@ class Handler(BaseHTTPRequestHandler):
             if body.get("notify", True):
                 STATE.emit("thread_attention_changed", {})
             return self.send_json(200, {"accepted": True})
+        if parts == ["dev", "speech-input"]:
+            STATE.speech_ready = bool(body.get("ready", False))
+            return self.send_json(200, {"ready": STATE.speech_ready})
+        if parts == ["dev", "speech-prepare"]:
+            # {"hold": true}: listening documents wait; {"hold": false}: release them.
+            if body.get("hold"):
+                STATE.prepare_gate = threading.Event()
+            elif STATE.prepare_gate is not None:
+                STATE.prepare_gate.set()
+                STATE.prepare_gate = None
+            return self.send_json(200, {"hold": STATE.prepare_gate is not None})
         if not self.authorized():
             return
+        if parts == ["v1", "speech", "input", "start"]:
+            STATE.speech_ready = True
+            return self.send_json(200, {"ok": True})
+        if parts == ["v1", "speech", "input", "transcribe"]:
+            if not STATE.speech_ready:
+                return self.error(503, "speech_unavailable", "Speech recognition on the Mac is not available")
+            try:
+                audio = base64.b64decode(body.get("audio", ""), validate=True)
+            except Exception:
+                audio = b""
+            if not audio.startswith(b"RIFF"):
+                return self.error(400, "bad_request", "The Mac could not read this recording")
+            return self.send_json(200, {"text": "Review the reading plan"})
         if parts == ["v1", "speech", "prepare"]:
+            gate = STATE.prepare_gate
+            if gate is not None:
+                gate.wait(timeout=30)
             source = body["contentRef"]
             return self.send_json(200, {
                 "identity": {"projectPath": "demo", "relativePath": source, "contentDigest": "demo"},

@@ -1,0 +1,129 @@
+import Foundation
+import XCTest
+@testable import CatCafeKit
+
+private final class SpeechInputStubProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var handler: ((URLRequest, Data) throws -> (Int, Data))?
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let handler = Self.handler else {
+            client?.urlProtocol(self, didFailWithError: URLError(.unknown))
+            return
+        }
+        do {
+            let (status, body) = try handler(request, Self.body(of: request))
+            let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+                                           headerFields: ["Content-Type": "application/json"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: body)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
+
+    private static func body(of request: URLRequest) -> Data {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let read = stream.read(&buffer, maxLength: buffer.count)
+            if read <= 0 { break }
+            data.append(buffer, count: read)
+        }
+        return data
+    }
+}
+
+final class SpeechInputTests: XCTestCase {
+    override func tearDown() {
+        SpeechInputStubProtocol.handler = nil
+        super.tearDown()
+    }
+
+    private func makeClient() -> GatewayClient {
+        let endpoint = GatewayEndpoint(host: nil, ip: "127.0.0.1", port: 8443, fingerprint: "aa:bb")
+        return GatewayClient(endpoint: endpoint, deviceKey: "demo-key", protocolClasses: [SpeechInputStubProtocol.self])
+    }
+
+    func testClientReadsStatusStartsTheSwitchAndSendsOneWindowAsBase64() async throws {
+        let client = makeClient()
+        var seen: [String] = []
+        var sentAudio: String?
+        SpeechInputStubProtocol.handler = { request, body in
+            let route = "\(request.httpMethod ?? "") \(request.url?.path ?? "")"
+            seen.append(route)
+            switch route {
+            case "GET /v1/speech/input":
+                return (200, Data(#"{"installed":true,"ready":false,"starting":true}"#.utf8))
+            case "POST /v1/speech/input/start":
+                return (200, Data(#"{"ok":true}"#.utf8))
+            case "POST /v1/speech/input/transcribe":
+                sentAudio = (try JSONSerialization.jsonObject(with: body) as? [String: String])?["audio"]
+                return (200, Data(#"{"text":"A draft"}"#.utf8))
+            default:
+                return (404, Data(#"{"code":"not_found","message":"no"}"#.utf8))
+            }
+        }
+
+        let status = try await client.speechInputStatus()
+        XCTAssertEqual(status, SpeechInputStatus(installed: true, ready: false, starting: true))
+        try await client.startSpeechInput()
+        let wav = Data("RIFF-sample".utf8)
+        let text = try await client.transcribe(wav)
+        XCTAssertEqual(text, "A draft")
+        XCTAssertEqual(sentAudio, wav.base64EncodedString())
+        XCTAssertEqual(seen, ["GET /v1/speech/input", "POST /v1/speech/input/start", "POST /v1/speech/input/transcribe"])
+    }
+
+    func testAnUnavailableRecognizerSurfacesItsCodeSoThePhoneCanOfferToTurnItOn() async {
+        let client = makeClient()
+        SpeechInputStubProtocol.handler = { _, _ in
+            (503, Data(#"{"code":"speech_unavailable","message":"Speech recognition on the Mac is not available"}"#.utf8))
+        }
+        do {
+            _ = try await client.transcribe(Data("RIFF".utf8))
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual((error as? GatewayError)?.code, "speech_unavailable")
+        }
+    }
+
+    func testDictationFinalIncludesTailAndDoesNotRetranscribeWholeRecording() throws {
+        var capture = SpeechWindow()
+        capture.append([Int16](repeating: 5050, count: 10_400))
+        let partial = try XCTUnwrap(capture.take(finishing: false))
+        XCTAssertFalse(partial.committed)
+        XCTAssertEqual(partial.audio.count, 44 + 2 * 10_400)
+        XCTAssertEqual(String(decoding: partial.audio.prefix(4), as: UTF8.self), "RIFF")
+        XCTAssertNil(capture.take(finishing: false))
+        capture.append([Int16](repeating: 4100, count: 42_000))
+        capture.append([Int16](repeating: 0, count: 4800))
+        let sealed = try XCTUnwrap(capture.take(finishing: false))
+        XCTAssertTrue(sealed.committed)
+        capture.append([Int16](repeating: 5200, count: 6000))
+        let final = try XCTUnwrap(capture.take(finishing: true))
+        XCTAssertTrue(final.committed)
+        XCTAssertEqual(final.audio.count, 44 + 12_000)
+        XCTAssertNil(capture.take(finishing: true))
+    }
+
+    func testLongRecordingAlwaysMakesProgressInSmallWindows() {
+        var capture = SpeechWindow()
+        capture.append([Int16](repeating: 2222, count: 16_000 * 29))
+        var sizes: [Int] = []
+        while let packet = capture.take(finishing: true) {
+            sizes.append(packet.audio.count - 44)
+        }
+        XCTAssertEqual(sizes.reduce(0, +), 29 * 32_000)
+        XCTAssertTrue(sizes.allSatisfy { $0 <= 6 * 32_000 })
+    }
+}

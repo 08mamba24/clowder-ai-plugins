@@ -157,6 +157,11 @@ export interface FakeState {
     headers: IncomingMessage['headers'];
     body: any;
   }) => { status: number; body?: unknown; headers?: Record<string, string> } | undefined;
+  /**
+   * Takes over one request before `todoRoute` and answers it (or not) itself; returns true when it did.
+   * For a test that must hold an answer open and see whether the gateway gives up on it.
+   */
+  heldRoute?: (req: { method: string; path: string; body: any; raw: IncomingMessage; res: ServerResponse }) => boolean;
 }
 
 export interface FakeUpstream {
@@ -1040,9 +1045,10 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     if (path === '/api/tts/listen/stream' && req.method === 'POST' && state.speechStream) {
       return state.speechStream(await read(req), req, res);
     }
-    if (state.todoRoute) {
+    if (state.todoRoute || state.heldRoute) {
       const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await read(req);
-      const answered = state.todoRoute({
+      if (state.heldRoute?.({ method: req.method ?? 'GET', path, body, raw: req, res })) return;
+      const answered = state.todoRoute?.({
         method: req.method ?? 'GET',
         path,
         query: url.searchParams,

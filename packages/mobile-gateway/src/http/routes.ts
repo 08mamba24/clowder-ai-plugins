@@ -47,6 +47,7 @@ import {
   optionalPreferredCats,
 } from './routing-preview.js';
 import { bearer, HttpError, readJson, sendError, sendJson, str, upstreamFailure } from './io.js';
+import { serveSpeechInput } from './speech-input.js';
 
 export interface RouteServices {
   readonly sync: Sync;
@@ -702,6 +703,10 @@ export function createRoutes(s: RouteServices) {
     if (method === 'POST' && path === '/v1/pair') return pair(req, res);
 
     const device = await requireDevice(req);
+    // Phone dictation (F124 1372) is matched before any other /v1/speech/ route.
+    if (path === '/v1/speech/input' || path.startsWith('/v1/speech/input/')) {
+      return serveSpeechInput(s, req, res, path, device, () => requireNotRevoked(device));
+    }
     if (path.startsWith('/v1/speech/')) {
       return serveSpeech(s, req, res, path, device, () => requireNotRevoked(device));
     }

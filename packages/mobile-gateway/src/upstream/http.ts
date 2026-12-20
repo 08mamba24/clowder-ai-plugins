@@ -45,6 +45,15 @@ export interface RawInit {
   readonly maxBytes?: number;
   /** Whether to read the body of this answer; when not, it resolves with an empty body and the rest is dropped. */
   readonly wantBody?: (status: number, headers: IncomingHttpHeaders) => boolean;
+  /** Cancels the request (its socket closes, so the API sees the caller leave) and rejects with UpstreamAborted. */
+  readonly signal?: AbortSignal;
+}
+
+/** The caller gave up on the request before the API answered. */
+export class UpstreamAborted extends Error {
+  constructor(method: string, path: string) {
+    super(`upstream ${method} ${path} cancelled`);
+  }
 }
 
 /** The API answered with more than the caller reads. */
@@ -100,6 +109,8 @@ export class UpstreamClient {
   raw(method: string, path: string, init: RawInit = {}): Promise<RawResponse> {
     const url = new URL(path, init.base ?? this.#base);
     const max = init.maxBytes ?? MAX_RESPONSE_BYTES;
+    const { signal } = init;
+    if (signal?.aborted) return Promise.reject(new UpstreamAborted(method, url.pathname));
     return new Promise((resolve, reject) => {
       const req = httpRequest(
         url,
@@ -133,6 +144,11 @@ export class UpstreamClient {
       );
       req.on('timeout', () => req.destroy(new Error(`upstream ${method} ${url.pathname} timed out`)));
       req.on('error', reject);
+      if (signal) {
+        const onAbort = () => req.destroy(new UpstreamAborted(method, url.pathname));
+        signal.addEventListener('abort', onAbort, { once: true });
+        req.on('close', () => signal.removeEventListener('abort', onAbort));
+      }
       req.end(init.body);
     });
   }
@@ -171,7 +187,12 @@ export class UpstreamClient {
    * A request with the owner session (and its CSRF token on writes), the answer as it came. On 401 the
    * session is read again and the request goes once more.
    */
-  async #authed(method: string, path: string, init: { headers?: Record<string, string>; payload?: Payload; maxBytes?: number; wantBody?: RawInit['wantBody'] }, retry = true): Promise<RawResponse> {
+  async #authed(
+    method: string,
+    path: string,
+    init: { headers?: Record<string, string>; payload?: Payload; maxBytes?: number; wantBody?: RawInit['wantBody']; signal?: AbortSignal },
+    retry = true,
+  ): Promise<RawResponse> {
     const session = await this.session();
     const { payload } = init;
     const res = await this.raw(method, path, {
@@ -185,6 +206,7 @@ export class UpstreamClient {
       ...(payload ? { body: payload.bytes } : {}),
       ...(init.maxBytes ? { maxBytes: init.maxBytes } : {}),
       ...(init.wantBody ? { wantBody: init.wantBody } : {}),
+      ...(init.signal ? { signal: init.signal } : {}),
     });
     if (res.status === 401 && retry) {
       await this.session(true);
@@ -193,8 +215,14 @@ export class UpstreamClient {
     return res;
   }
 
-  async #call(method: string, path: string, payload: Payload | undefined, extra: Record<string, string> = {}): Promise<{ status: number; body: unknown }> {
-    const res = await this.#authed(method, path, { headers: extra, ...(payload ? { payload } : {}) });
+  async #call(
+    method: string,
+    path: string,
+    payload: Payload | undefined,
+    extra: Record<string, string> = {},
+    signal?: AbortSignal,
+  ): Promise<{ status: number; body: unknown }> {
+    const res = await this.#authed(method, path, { headers: extra, ...(payload ? { payload } : {}), ...(signal ? { signal } : {}) });
     const text = res.body.toString('utf8');
     let parsed: unknown = null;
     try {
@@ -207,10 +235,16 @@ export class UpstreamClient {
 
   /**
    * JSON request; non-2xx becomes UpstreamError. One automatic re-session on 401. `headers` adds to
-   * the request (the session, CSRF and body headers always win).
+   * the request (the session, CSRF and body headers always win). `signal` cancels it (UpstreamAborted).
    */
-  async json<T>(method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
-    const res = await this.#call(method, path, jsonPayload(body), headers);
+  async json<T>(
+    method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',
+    path: string,
+    body?: unknown,
+    headers?: Record<string, string>,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    const res = await this.#call(method, path, jsonPayload(body), headers, signal);
     if (res.status < 200 || res.status >= 300) throw new UpstreamError(res.status, res.body, `${method} ${path.split('?')[0]} → ${res.status}`);
     return res.body as T;
   }

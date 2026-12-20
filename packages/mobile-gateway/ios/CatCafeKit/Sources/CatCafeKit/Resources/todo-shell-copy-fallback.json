@@ -1,6 +1,6 @@
 {
   "v": 1,
-  "version": "3a86e5e259e3848d57e7ea6ed364b039910aebaec6b3915f832ba851a5c3395e",
+  "version": "6e592175d0b35d458823ed1302b5e70018fbc40484a3af7b5bd5196d5b375b35",
   "entries": {
     "approvalEffectCopy.effects.entity-written": {
       "parameters": [],
@@ -2083,6 +2083,122 @@
         ]
       }
     },
+    "composerContextCopy.heldAttachmentsTitle": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "引用未随本次发送"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Attachment not sent"
+      }
+    },
+    "composerContextCopy.heldForCats": {
+      "parameters": [
+        "names"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "已留在输入框，待发给 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "。"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "Kept in the input for "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "."
+          }
+        ]
+      }
+    },
+    "composerContextCopy.heldNotesTitle": {
+      "parameters": [
+        "count"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 处批注未随本次发送"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " "
+          },
+          {
+            "op": "if",
+            "test": {
+              "op": "binary",
+              "kind": "===",
+              "left": {
+                "op": "arg",
+                "index": 0
+              },
+              "right": {
+                "op": "literal",
+                "value": 1
+              }
+            },
+            "yes": {
+              "op": "literal",
+              "value": "comment"
+            },
+            "no": {
+              "op": "literal",
+              "value": "comments"
+            }
+          },
+          {
+            "op": "literal",
+            "value": " not sent"
+          }
+        ]
+      }
+    },
     "composerContextCopy.loading": {
       "parameters": [],
       "zh": {
@@ -2103,6 +2219,17 @@
       "en": {
         "op": "literal",
         "value": "No project"
+      }
+    },
+    "composerContextCopy.notInThisSend": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "不随本次发送"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Not in this send"
       }
     },
     "composerContextCopy.notesFor": {
@@ -3167,6 +3294,17 @@
             "value": ""
           }
         ]
+      }
+    },
+    "connectionCopy.open": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "打开"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Open"
       }
     },
     "conversationViewCopy.chatContentAria": {
@@ -19296,6 +19434,39 @@
       "en": {
         "op": "literal",
         "value": "Text"
+      }
+    },
+    "microphoneCopy.noTranscript": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "这段录音没转出文字"
+      },
+      "en": {
+        "op": "literal",
+        "value": "No text was transcribed from this recording"
+      }
+    },
+    "microphoneCopy.opening": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "正在打开麦克风…"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Opening microphone…"
+      }
+    },
+    "microphoneCopy.recording": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "正在听写"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Dictating"
       }
     },
     "newConversationCopy.allWorks": {
