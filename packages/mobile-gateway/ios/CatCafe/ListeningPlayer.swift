@@ -77,7 +77,8 @@ final class ListeningPlayer {
                 guard !doc.sentences.isEmpty else { throw GatewayError.decoding("Empty document") }
                 document = doc
                 lines = doc.sentences.map(\.text)
-                play(doc.startIndex, offset: doc.position?.offsetSeconds ?? 0)
+                // Paused while the document loaded (dictation began, a call came in): it arrives paused.
+                play(doc.startIndex, offset: doc.position?.offsetSeconds ?? 0, startPaused: paused)
             } catch { if epoch == ticket { fail(error) } }
         }
     }
@@ -120,7 +121,10 @@ final class ListeningPlayer {
         waiting = true
         guard let client else { fail(GatewayError.notPaired); return }
         guard lines.indices.contains(target) else { fail(GatewayError.decoding("Empty text")); return }
-        do { try activate() } catch { fail(error); return }
+        // A paused start must not take the audio session back from the microphone; resume() activates it.
+        if !startPaused {
+            do { try activate() } catch { fail(error); return }
+        }
         current = lines[index]
         nowPlaying()
         transport = Task {
