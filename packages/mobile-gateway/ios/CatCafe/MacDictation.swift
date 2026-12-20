@@ -91,6 +91,8 @@ final class MacDictation {
                     canEnable = status.installed
                     return
                 }
+                // Reading aloud stops before the microphone takes the audio session; its place is saved.
+                app.listening.pause()
                 #if DEBUG && targetEnvironment(simulator)
                 if ProcessInfo.processInfo.environment["CATCAFE_TEST_PCM"] == "1" {
                     state = .recording
