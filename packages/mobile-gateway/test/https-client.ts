@@ -75,7 +75,9 @@ export function events(port: number, key: string, lastEventId?: string) {
     res.on('data', (c) => (text += c));
     res.on('end', () => (closed = true));
     res.on('close', () => (closed = true));
-    markOpened();
+    // A refused stream (a revoked key gets 401) is not registered: fail here instead of losing events later.
+    if (res.statusCode === 200) markOpened();
+    else markFailed(new Error(`event stream answered ${res.statusCode}`));
   });
   req.on('error', (err) => {
     closed = true;
