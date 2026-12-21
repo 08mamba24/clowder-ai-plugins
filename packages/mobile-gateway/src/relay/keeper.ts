@@ -23,11 +23,12 @@ export interface RelayKeeperOptions {
 /** What the settings page shows about the relay: its status, a settings problem, or nothing when it is off. */
 export type RelayView = RelayStatus | { readonly error: string } | null;
 
-/** What phones need to use the relay line: where to dial and which certificate to pin there. */
+/** What phones need to use the relay line: where to dial, which certificate to pin there, and its name if set. */
 export interface RelayRoute {
   readonly host: string;
   readonly port: number;
   readonly fingerprint: string;
+  readonly label?: string;
 }
 
 /**
@@ -39,6 +40,7 @@ export class RelayKeeper {
   #listener: RelayListener | null = null;
   #relay: SshRelay | null = null;
   #key = '';
+  #label: string | null = null;
   #error: string | null = null;
 
   constructor(
@@ -57,6 +59,7 @@ export class RelayKeeper {
     const read = await configuredRelay(this.host.config);
     const relay: RelayConfig | null = 'relay' in read ? read.relay : null;
     const key = relayKey(relay);
+    this.#label = relay?.label ?? null;
     if (this.#relay && key === this.#key) return;
     await this.#stopRelay();
     this.#error = 'error' in read ? read.error : null;
@@ -103,7 +106,7 @@ export class RelayKeeper {
   /** Whenever the relay is on and set up (even while it is reconnecting). */
   route(): RelayRoute | null {
     if (!this.#relay || !this.#listener) return null;
-    return { ...this.#relay.config.address, fingerprint: this.#listener.fingerprint };
+    return { ...this.#relay.config.address, fingerprint: this.#listener.fingerprint, ...(this.#label && { label: this.#label }) };
   }
 
   async #stopRelay(): Promise<void> {

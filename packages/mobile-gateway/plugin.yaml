@@ -41,6 +41,11 @@ configuration:
     kind: string
     required: false
     description: 这台 Mac 登录中转服务器用的账号，例如 root@203.0.113.10。网关用自己的专用钥匙登录，不用你的；先点「中转钥匙」，把显示的那一行加到服务器上。
+  - key: relayLabel
+    label: 中转线路的名字
+    kind: string
+    required: false
+    description: 手机「线路」里这条线叫什么，最多 12 个字，例如服务器所在的云。留空叫「中转」。
   - key: relayKey
     label: 中转钥匙
     kind: operation

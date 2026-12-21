@@ -122,11 +122,15 @@ test('relay settings: off unless switched on; both fields, a usable port and a l
   assert.deepEqual(await from({ relayAddress: '203.0.113.10:9443', relayLogin: 'root@203.0.113.10' }), { relay: null });
   assert.deepEqual(await from({ relayEnabled: 'false', relayAddress: '203.0.113.10:9443', relayLogin: 'root@203.0.113.10' }), { relay: null });
   assert.deepEqual(await from({ relayEnabled: 'true', relayAddress: '203.0.113.10:9443', relayLogin: 'root@203.0.113.10' }), {
-    relay: { address: { host: '203.0.113.10', port: 9443 }, ssh: 'root@203.0.113.10' },
+    relay: { address: { host: '203.0.113.10', port: 9443 }, ssh: 'root@203.0.113.10', label: null },
   });
   assert.deepEqual(await from({ relayEnabled: true, relayAddress: 'Relay.Example.Test:9443', relayLogin: 'root@203.0.113.10' }), {
-    relay: { address: { host: 'relay.example.test', port: 9443 }, ssh: 'root@203.0.113.10' },
+    relay: { address: { host: 'relay.example.test', port: 9443 }, ssh: 'root@203.0.113.10', label: null },
   });
+  const named = (label: string) => from({ relayEnabled: true, relayAddress: '203.0.113.10:9443', relayLogin: 'root@203.0.113.10', relayLabel: label });
+  assert.equal(((await named(' 示例云 ')) as any).relay.label, '示例云', 'the phone’s name for the line');
+  assert.equal(((await named('一二三四五六七八九十一二三')) as any).relay.label, null, 'over 12 characters: the phone’s own name');
+  assert.equal(((await named('a\nb')) as any).relay.label, null);
   for (const bad of [
     { relayEnabled: true, relayAddress: '', relayLogin: 'root@203.0.113.10' },
     { relayEnabled: true, relayAddress: '203.0.113.10:80', relayLogin: 'root@203.0.113.10' },

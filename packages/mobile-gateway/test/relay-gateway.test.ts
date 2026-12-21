@@ -39,6 +39,7 @@ test('the gateway keeps the relay line its settings ask for; phones learn it ove
     relayEnabled: true,
     relayAddress: `127.0.0.1:${relayPort}`,
     relayLogin: 'relay@example.invalid',
+    relayLabel: '示例云',
   };
   const children: ChildProcess[] = [];
   const logs: string[] = [];
@@ -72,7 +73,7 @@ test('the gateway keeps the relay line its settings ask for; phones learn it ove
   const lan = await call(port, 'GET', '/v1/routes', { key });
   assert.equal(lan.status, 200);
   const relay = lan.body.relay;
-  assert.deepEqual([relay.host, relay.port], ['127.0.0.1', relayPort]);
+  assert.deepEqual([relay.host, relay.port, relay.label], ['127.0.0.1', relayPort, '示例云']);
   assert.match(relay.fingerprint, /^[0-9a-f]{64}$/);
   assert.notEqual(relay.fingerprint, lan.fingerprint, 'the relay line has a certificate of its own, not the one naming this Mac');
   assert.equal((await call(port, 'GET', '/v1/routes')).status, 401, 'only paired devices are told');
@@ -90,6 +91,12 @@ test('the gateway keeps the relay line its settings ask for; phones learn it ove
   assert.ok(!steps.data.includes('PRIVATE KEY'));
   assert.equal((await stat(join(dataPath, 'relay', 'forwarder.py'))).mode & 0o777, 0o644);
   assert.ok(!logs.join('\n').includes('PRIVATE KEY'));
+
+  const sessions = children.length;
+  values.relayLabel = '';
+  await activation.configRefresh();
+  assert.equal((await call(port, 'GET', '/v1/routes', { key })).body.relay.label, undefined, 'renamed (to the phone’s default)');
+  assert.equal(children.length, sessions, 'without a new ssh session');
 
   values.relayEnabled = false;
   await activation.configRefresh();

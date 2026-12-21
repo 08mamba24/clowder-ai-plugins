@@ -8,6 +8,8 @@ export interface RelayConfig {
   readonly address: { readonly host: string; readonly port: number };
   /** The ssh destination this Mac logs in with (`user@host` or a `~/.ssh/config` alias). */
   readonly ssh: string;
+  /** What the phone calls this line (the relay setting `relayLabel`), or null for its own default. */
+  readonly label?: string | null;
 }
 
 const HOSTNAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -41,11 +43,13 @@ export async function configuredRelay(config: { get(key: string): Promise<unknow
   let enabled: boolean;
   let address: string;
   let ssh: string;
+  let label: string;
   try {
     enabled = switchedOn(await config.get('relayEnabled'));
     if (!enabled) return { relay: null };
     address = text(await config.get('relayAddress'));
     ssh = text(await config.get('relayLogin'));
+    label = text(await config.get('relayLabel'));
   } catch {
     return { error: '读不到中转的设置，中转先不开。' };
   }
@@ -53,10 +57,12 @@ export async function configuredRelay(config: { get(key: string): Promise<unknow
   const parsed = parseRelayAddress(address);
   if (!parsed) return { error: `中转地址「${address.slice(0, 80)}」不能用：填「地址:端口」，端口在 1024–65535 之间，例如 203.0.113.10:9443` };
   if (!SSH_TARGET.test(ssh)) return { error: `中转登录「${ssh.slice(0, 80)}」不能用：填 user@host，例如 root@203.0.113.10` };
-  return { relay: { address: parsed, ssh } };
+  // A short name for one line of the phone's settings; anything longer or with control characters is not used.
+  const named = label && [...label].length <= 12 && !/[\u0000-\u001f\u007f]/.test(label) ? label : null;
+  return { relay: { address: parsed, ssh, label: named } };
 }
 
-/** Same settings → same key; a change restarts only the relay. */
+/** Same settings → same key; a change restarts only the relay. The label is not part of it: renaming the line restarts nothing. */
 export function relayKey(relay: RelayConfig | null): string {
   return relay ? `${relay.ssh}|${relay.address.host}:${relay.address.port}` : '';
 }
