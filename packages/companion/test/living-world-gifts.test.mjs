@@ -379,3 +379,21 @@ test('a toy given while he plays with another: he leaves that one and takes the 
     assert.deepEqual([...off], [], `${what}: nothing of his own in between`);
   }
 });
+
+test('a toy given while he strolls: he stops short for it and goes after it from where he stands, not once he has sat down and turned round', () => {
+  // measured 12-21: 3.5 s to turn to it, 12 s at the slowest tenth (walk to the end, sit, round to the front, up again)
+  let strolls = 0;
+  for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) for (const kind of ['plane', 'ball']) {
+    const w = sitting(0.2, 'right', { seed });
+    w.brain.walkTo(1100);
+    if (!until(w, 6000, i => i.clip === 'walk')) continue;
+    w.run(60 * seed);
+    assert.equal(w.engine.give(kind), true);
+    strolls++;
+    const seen = new Set(), t = w.now();
+    assert.ok(until(w, 4000, i => { seen.add(i.clip); return !i.gift && !!i.play; }), `${kind}, seed ${seed}: after it within 4 s`);
+    assert.ok(w.now() - t < 2500, `${kind}, seed ${seed}: at once (${w.now() - t} ms)`);
+    assert.ok(![...seen].some(c => /-to-(ss|fs|climb)$/.test(c)), `${kind}, seed ${seed}: without sitting down first (${[...seen]})`);
+  }
+  assert.ok(strolls >= 12, `on a stroll in enough runs to tell (${strolls})`);
+});

@@ -288,7 +288,7 @@ function joinStep() {
   const J = clip().joins; if (!J || cat.back || cat.wantReact || cat.goalVer !== S.goalVer) return false;
   let j = null; for (const q of J) if (cat.i >= q[0]) j = q;
   if (!j) return false;
-  const walking = !cat.play && j[1] === 'ST' && cat.path && cat.path[0] && cat.path[0].type === 'walk';
+  const walking = !cat.play && !toyWaits() && j[1] === 'ST' && cat.path && cat.path[0] && cat.path[0].type === 'walk';
   if (!(cat.play && !cat.play.end) && !walking) return false;
   const from = cat.clip, i = cat.i, turn = from === 'ws-turn', Q = { into: j[2], left: false, shifted: false };
   if (turn) cat.facing = -cat.facing;   // drawn facing the other way by now
@@ -666,15 +666,20 @@ function relocate() {
 const RELOCATE_MS = [25000, 45000];
 const tripPending = () => CLIMB && S.goal.kind === 'idle' && !!S.idle && !!S.idle.trip && !S.idle.trip.done;
 
+// a toy given or thrown while he was busy waits for him (gift). On the floor it comes before any plans of his own, at the
+// first pose he gets to: he stops there and giftStep takes it on the next frame; a walk is cut short for it. (He used to
+// finish them first: his walk, sitting down, turning to the front, or off up the wall)
+const toyWaits = () => !!gift && cat.seg === 'floorL' && !cat.wall;
 // ---- the brain: called when a clip ends on a hub, when a held hub frame is over, and when an idle reaches its exit
 function decide(hub, from) {
   if (cat.wantReact) { const why = cat.wantReact, n = reactFor(why, hub); cat.wantReact = null; if (n) return startReact(n, why); }
   if (cat.wall) return wallNext(hub, from);
-  if (hub === 'WALK' && cat.walk) { if (cat.goalVer !== S.goalVer) cat.walk.c = 0; return play('walk', WALK_ENTER); }
+  if (hub === 'WALK' && cat.walk) { if (cat.goalVer !== S.goalVer || toyWaits()) cat.walk.c = 0; return play('walk', WALK_ENTER); }
   if (cat.play) return playDecide(hub, from);
   if (hub === 'CROUCH') return playBack('ws-to-crouch');   // never left crouching or pinning without a play
   if (hub === 'PIN') return play('pounce-to-ss');
   if (cat.goalVer !== S.goalVer) { cat.path = null; cat.goalVer = S.goalVer; }
+  if (toyWaits()) { cat.path = null; return hold(hub, 48); }
   const tgt = targetOf();
   if (tgt && (tripPending() || !atTarget(tgt))) {
     if (!cat.path) cat.path = plan(cat.seg, cat.fx, tgt);
@@ -1713,9 +1718,7 @@ function playDecide(hub, from) {
   if (cat.goalVer !== S.goalVer || P.end) {   // leaving: out of the crouch standing up, off the pin sitting up first
     if (hub === 'CROUCH') return playBack('ws-to-crouch');
     if (hub === 'PIN') return play('pounce-to-ss');
-    cat.play = null;
-    if (gift) return hold(hub, 48);   // left it for another toy: that one now (giftStep, next frame), before any plans of his own
-    return decide(hub, from);
+    cat.play = null; return decide(hub, from);
   }
   if (P.phase === 'start') {   // the lure (or a gift): up from where he sits
     if (P.gift && hub === 'LOAF') return play('loaf-to-ss');   // a gift gets him up from a loaf or a nap too
@@ -1891,7 +1894,7 @@ function stepCat() {
   if (cat.wall) { if (cat.rev) return revStep(); if (cat.clip === 'climb' || cat.clip === 'climb-down') return climbTick(); if (cat.clip === 'shimmy') return shimmyTick(); }
   if (cat.clip === 'walk' && cat.i === WALK_STOP_FROM) {
     const w = cat.walk || (cat.walk = { c: 0, f: 1 });
-    if (w.c <= 0 || changed) return play('walk-stop');
+    if (w.c <= 0 || changed || toyWaits()) return play('walk-stop');
     w.c--;
   }
   show();
