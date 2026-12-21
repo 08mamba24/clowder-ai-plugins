@@ -46,12 +46,12 @@ public final class StreamingVoice {
         engine.connect(node, to: pitch, format: Self.format)
         engine.connect(pitch, to: engine.mainMixerNode, format: Self.format)
         // A route change stopped the engine and dropped the queue: go on from what was heard (or wait, if paused).
+        // One change can be announced two or three times; a later notice finds the engine already restarted,
+        // and nothing was dropped since, so it leaves the queue alone.
         reconfigured = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine,
                                                               queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self else { return }
-                self.generation += 1
-                guard !self.paused else { return }
+                guard let self, !self.engine.isRunning, !self.paused else { return }
                 try? self.resume()
             }
         }
@@ -286,9 +286,10 @@ public final class StreamingVoice {
 
 extension StreamingVoice {
     /// Tests: what the system does on a route change. The engine stops (the node drops its queue and reports it
-    /// as played), then, `notify`ing, says its configuration changed.
-    func routeChanged(notify: Bool) {
-        engine.stop()
+    /// as played), then, `notify`ing, says its configuration changed. `stop: false` is a repeated notice of a
+    /// change already handled.
+    func routeChanged(stop: Bool = true, notify: Bool) {
+        if stop { engine.stop() }
         if notify { NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: engine) }
     }
 }

@@ -66,5 +66,19 @@ final class StreamingVoiceTests: XCTestCase {
         XCTAssertEqual(voice.position, 3, accuracy: 0.001)
         XCTAssertGreaterThan(Date().timeIntervalSince(restarted), (3 - heard) * 0.8)
     }
+
+    /// One route change can be announced two or three times within ~100 ms. A later notice finds the engine
+    /// already playing again; it must not throw away what is queued, or the sentence never finishes.
+    func testARepeatedNoticeOfTheSameChangeLeavesTheRestartedQueueAlone() async throws {
+        let voice = try start(seconds: 3)
+        defer { voice.shutdown() }
+        try await until(3) { voice.position >= 1 }
+        voice.routeChanged(notify: true)
+        try await Task.sleep(for: .milliseconds(300))
+        voice.routeChanged(stop: false, notify: true)
+        try await until(8) { voice.finished }
+        XCTAssertTrue(voice.finished)
+        XCTAssertEqual(voice.position, 3, accuracy: 0.001)
+    }
 }
 #endif
