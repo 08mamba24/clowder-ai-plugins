@@ -1954,6 +1954,8 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
 
     def log_request(self, method, path, body):
         with self.lock:
+            if isinstance(body, dict) and isinstance(body.get("__raw__"), (bytes, bytearray)):
+                body = {"bytes": len(body["__raw__"])}
             self.requests.append({"seq": len(self.requests) + 1, "method": method, "path": path, "body": body})
 
     def play_fixture_once(self):
