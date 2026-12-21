@@ -568,7 +568,7 @@ function wallNext(hub, from) {
   if (hub === 'ST') {   // standing on a line again (got off, or landed); from a fetch, straight after the ball he knocked down
     cat.wall = null;
     if (W.fetch && gift && gift.kind === 'ball' && ball && !ball.held && !ball.ceil && cat.seg === 'floorL') {
-      gift = null; cat.play = ballPlay({ phase: 'stand', gift: true });
+      gift = null; putPlansAside(); cat.play = ballPlay({ phase: 'stand', gift: true });
       S.plays.push({ mode: 'ball', fetched: true, t: Math.round(S.simT), ball: Math.round(ball.x) }); if (S.plays.length > 100) S.plays.shift();
       return playDecide('ST', from);
     }
@@ -737,6 +737,8 @@ function idleAct(hub, from) {
     I.arrived = true; I.since = S.simT; I.relocateAt = S.simT + rr(RELOCATE_MS[0], RELOCATE_MS[1]);
     if (S.behavior) { rollDraft(I, S.simT); rollExtras(I); } else Object.assign(I, { draft: false, ball: false, settle: false, groom: false });
   }
+  // a stay always ends: one that began where a play left him, on his way somewhere, had no end yet (he never moved on again)
+  if (S.behavior && I.relocateAt === Infinity) I.relocateAt = S.simT + rr(RELOCATE_MS[0], RELOCATE_MS[1]);
   const fromLoop = from && C[from] && (C[from].kind === 'hub' || C[from].kind === 'idle');
   if (S.behavior && S.simT >= I.relocateAt && (hub === 'FS' || hub === 'SS')) { relocate(); return decide(hub, from); }
   const r = rnd(), draftDue = DRAFT && I.draft && !I.drafted;
@@ -1205,11 +1207,20 @@ function throwBall(cancelled) {
 // the ball is just ahead of his paws, knocks it loose (it falls), lets go after it and goes after it on the floor. You may
 // still take it down yourself before he gets there.
 const FETCH_AHEAD = 0.35;   // his heights between him hanging and the ball he knocks loose, the way he shimmies
-function wantFetch() { S.fetch = { t: S.simT }; }
+const FETCH_BOX_REST = 6000;
+function wantFetch() { S.fetch = { t: S.simT }; }   // after: put off for another toy (putPlansAside); down: on his way off the box for it
 function fetchStep() {
   if (!S.fetch) return;
   if (!ball || !ball.ceil) { S.fetch = null; return; }
-  if (!CLIMB || cat.play || cat.wall || cat.react || cat.wantReact || cat.pounce || !reactHub() || cat.seg !== 'floorL') return;
+  if (!CLIMB || cat.play || cat.wall || cat.react || cat.wantReact || cat.pounce || !reactHub()) return;
+  const F = S.fetch, I = S.idle;
+  if (F.after && (gift || !I || !I.arrived || I.giftDraft || cat.draft)) return;   // the toy you gave him on his way comes first
+  if (cat.seg !== 'floorL') {   // on the box: down to the floor first (once; after a while up there, when it is the toy he was given)
+    if (!I || !I.arrived || (F.after && S.simT - I.since < FETCH_BOX_REST)) return;
+    if (F.down) { S.fetch = null; return; }   // there and still up: no way down
+    const L = seg('floorL'), d = 1.5 * S.size * (Math.sign(ball.x - cat.fx) || 1), x = cat.fx + d;
+    F.down = true; return goIdleAt(floorSpotNear(x < L.x0 || x > L.x1 ? cat.fx - d : x));
+  }
   const fl = seg('floorL'), t0 = seg('top'); if (!fl || !t0) { S.fetch = null; return; }
   // the wall that makes the shorter way: walking to it, then hanging along under the top edge (slower, so it counts more)
   const way = sd => Math.abs(wallFx(sd) - cat.fx) + 1.4 * Math.abs(wallFx(sd) - ball.x);
@@ -1225,7 +1236,7 @@ function fetchStep() {
 function knockBall() {
   if (!ball || !ball.ceil) return false;
   Object.assign(ball, { ceil: false, air: true, vx: -cat.wall.side * 90 * V.k, vh: 60 * V.k });
-  gift = { kind: 'ball', t: S.simT, fetched: true };
+  if (!gift) gift = { kind: 'ball', t: S.simT, fetched: true };   // a toy you gave him while he climbed comes first
   return true;
 }
 // over: only the ball that got away back past him, over him until it is clear of him; every other ball is behind him
@@ -1941,6 +1952,7 @@ function reactStep() {
   if (R.why === 'sniff') {
     const near = handNearFace() && ptrSpeed() < 900 && !S.ptr.down;
     if (S.ptr.down) { R.then = 'pet'; R.phase = 'out'; return reactStep(); }
+    if (gift) { R.phase = 'out'; return reactStep(); }   // a toy is better than a hand that only rests there
     if (!near) { R.leftAt = R.leftAt || S.simT; if (S.simT - R.leftAt >= SNIFF_LEAVE_MS) { R.phase = 'out'; return reactStep(); } }
     else R.leftAt = 0;
   }
@@ -2290,17 +2302,27 @@ function giveBox() {
     let x = cat.fx + side * 1.6 * S.size; if (!fits(x)) x = cat.fx - side * 1.6 * S.size;
     if (!fits(x)) x = clamp(cat.fx, w / 2 + 4, V.W - w / 2 - 4);
     T.box = { x, born: S.simT }; measure();
-    if (ball && !ballFits(ball.x)) { oldBall = { ...ball, v: 0, gone: S.simT }; ball = null; }   // no ball under the box
+    if (ball && !ball.ceil && !ballFits(ball.x)) { oldBall = { ...ball, v: 0, gone: S.simT }; ball = null; }   // no ball under the box (one on the top edge stays)
     void fl;
   }
   gift = { kind: 'box', t: S.simT };
   if (cat.play) cat.play.end = true;
   return true;
 }
+// he leaves his own plans for the toy, wherever that finds him: his place is here now, not where he had sat or was going
+// (else he walks back there with the toy, or his sheet, left behind), and a ball he was to fetch from the top waits till he
+// is done (fetchStep looks whether it is still up there)
+function putPlansAside() {
+  const I = S.idle; if (!I) return;
+  if (S.fetch || (I.trip && I.trip.fetch && !I.trip.done)) S.fetch = { t: S.simT, after: true };
+  I.trip = null;
+  if (!I.arrived || !atTarget(spotXY(I.spot))) Object.assign(I, { spot: floorSpotNear(cat.fx), arrived: true, since: S.simT });
+}
 // each frame: a gift starts as soon as he can take it
 function giftStep() {
   if (!gift) return;
   if (cat.play || cat.react || cat.wantReact || cat.pounce || !reactHub()) return;   // free: still, on a hub or an idle loop
+  if (cat.seg === 'floorL') putPlansAside();
   const k = gift.kind;
   if (k === 'box') {
     if (!seg('box')) { gift = null; return; }
