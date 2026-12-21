@@ -16,6 +16,8 @@ const HEAD = 9;
 export const CHUNK = 64 * 1024;
 /** Bytes a side may have in flight on one connection before the other side has written them out. */
 export const WINDOW = 256 * 1024;
+/** Connections one session carries at once. The server limits each source address; this limits all of them together, since each one costs this process two file descriptors. */
+export const MAX_STREAMS = 64;
 
 export interface Frame {
   readonly kind: number;
@@ -109,7 +111,10 @@ export class MuxBridge {
         continue;
       }
       if (f.kind === OPEN) {
-        if (!this.#streams.has(f.id)) this.#open(f.id);
+        if (!this.#streams.has(f.id)) {
+          if (this.#streams.size >= MAX_STREAMS) this.#send(frame(CLOSE, f.id));
+          else this.#open(f.id);
+        }
         continue;
       }
       const stream = this.#streams.get(f.id);

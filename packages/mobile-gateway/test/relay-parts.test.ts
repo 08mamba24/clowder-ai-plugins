@@ -10,7 +10,7 @@ import test from 'node:test';
 import { configuredRelay } from '../src/relay/config.ts';
 import { authorizedKeysLine, FORWARDER_SERVER_PATH, sniFor } from '../src/relay/forwarder.ts';
 import { ensureRelayKey } from '../src/relay/key.ts';
-import { CHUNK, CLOSE, CREDIT, DATA, FrameReader, MuxBridge, OPEN, WINDOW, frame } from '../src/relay/mux.ts';
+import { CHUNK, CLOSE, CREDIT, DATA, FrameReader, MAX_STREAMS, MuxBridge, OPEN, WINDOW, frame } from '../src/relay/mux.ts';
 import { SshRelay } from '../src/relay/ssh-relay.ts';
 
 /** A gateway connection that takes writes but never finishes writing them (its reader is stuck). */
@@ -153,4 +153,15 @@ test('the relay key is made once in the plugin folder, readable only by this use
   const again = await ensureRelayKey(dir);
   assert.equal(again.publicKey, first.publicKey, 'the same key on every start');
   assert.ok((await readFile(first.path, 'utf8')).includes('PRIVATE KEY'));
+});
+
+test('the Mac’s end carries at most MAX_STREAMS connections: the rest are refused with CLOSE, and a freed place is reusable', () => {
+  const { b, sent, sockets } = bridge();
+  for (let id = 1; id <= MAX_STREAMS + 10; id++) b.receive(frame(OPEN, id));
+  assert.equal(sockets.length, MAX_STREAMS, 'no gateway connection opened past the cap');
+  assert.equal(b.open, MAX_STREAMS);
+  assert.deepEqual(sent.filter((f) => f.kind === CLOSE).map((f) => f.id), Array.from({ length: 10 }, (_, i) => MAX_STREAMS + 1 + i));
+  b.receive(frame(CLOSE, 1));
+  b.receive(frame(OPEN, 1000));
+  assert.equal(sockets.length, MAX_STREAMS + 1, 'a connection that ended gives its place to the next');
 });
