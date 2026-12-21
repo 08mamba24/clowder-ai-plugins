@@ -715,7 +715,7 @@ export function createRoutes(s: RouteServices) {
       const last = req.headers['last-event-id'];
       // No await between this check and attach: a revoke cannot slip in and leave a stream open.
       requireNotRevoked(device);
-      s.hub.attach(res, device.deviceId, typeof last === 'string' ? last : undefined);
+      s.hub.attach(res, device.deviceId, typeof last === 'string' ? last : undefined, { platform: device.platform });
       return;
     }
     if (method === 'POST' && path === '/v1/focus') {

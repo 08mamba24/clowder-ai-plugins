@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:https';
 import type { Socket } from 'node:net';
 import { hostname, networkInterfaces, userInfo } from 'node:os';
-import { DEFAULT_PORT, FORBIDDEN_PORTS, UPSTREAM_API_BASE, UPSTREAM_WEB_BASE } from './constants.js';
+import { DEFAULT_PORT, FORBIDDEN_PORTS, IDLE_KEEP_ALIVE_MS, UPSTREAM_API_BASE, UPSTREAM_WEB_BASE } from './constants.js';
 import { sipsThumbnail, type AvatarResizer } from './http/avatars.js';
 import { createRoutes } from './http/routes.js';
 import { DeviceRegistry, type KeyValueStorage } from './pairing/devices.js';
@@ -164,6 +164,9 @@ export class MobileGateway {
         const hadPhoneFocus = phoneFocus.delete(deviceId);
         if (hadFocus || hadPhoneFocus) this.#sync?.focusChanged();
       },
+      // One line per stream, keyed by deviceId (not the device key), so a dropped phone can be told apart.
+      onStream: ({ deviceId, change, open, openMs, about }) =>
+        this.host.log('info', `mobile gateway: event stream ${change}`, { deviceId, ...about, open, ...(openMs !== undefined && { openMs }) }),
     });
     this.#hub = hub;
     let socket: UpstreamSocket | null = null;
@@ -208,6 +211,9 @@ export class MobileGateway {
     const server = createServer({ key: cert.key, cert: cert.cert }, (req, res) => {
       guard(this.host.log, 'request', () => handle(req, res));
     });
+    // Keep idle connections open past the tunnel's reuse window, lowering the chance it reuses one closed here.
+    server.keepAliveTimeout = IDLE_KEEP_ALIVE_MS;
+    server.headersTimeout = IDLE_KEEP_ALIVE_MS + 5_000;
     server.on('connection', (s: Socket) => {
       this.#sockets.add(s);
       s.on('close', () => this.#sockets.delete(s));
