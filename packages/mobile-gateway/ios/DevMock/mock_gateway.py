@@ -390,6 +390,7 @@ class State:
         self.full_page_cids = set()     # dev: conversations whose GET returns all messages (e.g. 250-msg scroll test)
         self.speech_ready = False       # phone dictation: whether the Mac recognizer is on
         self.prepare_gate = None        # threading.Event: /v1/speech/prepare waits for it while set
+        self.speech_windows = {}        # phone dictation: the window being spoken into, as sent in parts
         self.listen_position = {}
         self.learning = False
         self.continuation = None
@@ -1953,6 +1954,8 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
 
     def log_request(self, method, path, body):
         with self.lock:
+            if isinstance(body, dict) and isinstance(body.get("__raw__"), (bytes, bytearray)):
+                body = {"bytes": len(body["__raw__"])}
             self.requests.append({"seq": len(self.requests) + 1, "method": method, "path": path, "body": body})
 
     def play_fixture_once(self):
@@ -2074,7 +2077,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def body(self):
         length = int(self.headers.get("Content-Length") or 0)
-        return json.loads(self.rfile.read(length) or b"{}") if length else {}
+        raw = self.rfile.read(length) if length else b""
+        if (self.headers.get("Content-Type") or "").startswith("application/octet-stream"):
+            return {"__raw__": raw}
+        return json.loads(raw or b"{}") if raw else {}
 
     def offline(self):
         if time.time() < STATE.offline_until:
@@ -2535,6 +2541,15 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["v1", "speech", "input", "transcribe"]:
             if not STATE.speech_ready:
                 return self.error(503, "speech_unavailable", "Speech recognition on the Mac is not available")
+            if "__raw__" in body:
+                # Window parts, as the gateway takes them: samples from `from` on; the window is rebuilt here.
+                query = parse_qs(urlparse(self.path).query)
+                name, start = query.get("window", [""])[0], int(query.get("from", ["0"])[0])
+                held = STATE.speech_windows.get(name)
+                if held is None and start != 0 or held is not None and start * 2 > len(held):
+                    return self.error(409, "window_restart", "Send this recording window again from its start")
+                STATE.speech_windows = {name: (held or bytearray())[:start * 2] + body["__raw__"]}
+                return self.send_json(200, {"text": "Review the reading plan"})
             try:
                 audio = base64.b64decode(body.get("audio", ""), validate=True)
             except Exception:

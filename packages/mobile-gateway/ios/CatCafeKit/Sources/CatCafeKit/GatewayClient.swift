@@ -558,7 +558,9 @@ public final class GatewayClient: @unchecked Sendable {
         }
         if let body {
             request.httpBody = body
-            request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+            if request.value(forHTTPHeaderField: "Content-Type") == nil {
+                request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+            }
         }
         if authorized, let deviceKey {
             request.setValue("Bearer \(deviceKey)", forHTTPHeaderField: "Authorization")

@@ -608,10 +608,20 @@ a message. Phone devices only.
   Settings page. Nothing here can stop a service or start any other one. Loading
   the model can outlast the request; the phone reads `GET /v1/speech/input`
   until `ready`.
-- `POST /v1/speech/input/transcribe` takes `{ audio }`, base64 of one 16 kHz mono
-  16-bit WAV window of at most 6.5 seconds, and answers `{ text }`. The host
-  transcribes it with the desktop dictation prompt and term corrections. While
-  the owner speaks the phone sends interim windows; it commits a window at a
-  pause or after six seconds and, on stop, sends only the last uncommitted part.
+- `POST /v1/speech/input/transcribe` answers `{ text }` for one 16 kHz mono
+  window of at most 6.5 seconds. The host transcribes the whole window with the
+  desktop dictation prompt and term corrections. While the owner speaks the
+  phone sends interim windows; it commits a window at a pause or after six
+  seconds and, on stop, sends only the last uncommitted part. Each sample is
+  uploaded once: the body is `application/octet-stream`, 16-bit little-endian
+  PCM of the samples from `from` on, with `?window=<id>&seq=<n>&from=<sample>`.
+  The gateway keeps one window per phone (dropped after 60 s idle) and
+  rebuilds the WAV next to the host. A request replaces whatever the gateway
+  held after `from`, so a request the phone gave up on leaves nothing behind;
+  `seq` grows with every request of a dictation and an older one answers
+  `409 window_stale`; when the gateway lacks samples before `from` (restarted,
+  idle, another window) it answers `409 window_restart` and the phone sends the
+  window again from 0. The earlier body `{ audio }`, base64 of the whole WAV
+  window, is still accepted.
   `503 speech_unavailable` means the Mac answered but its recognizer is off or
   still loading; `503 upstream_unavailable` means the Mac could not be reached.

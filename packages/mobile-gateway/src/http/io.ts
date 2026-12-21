@@ -49,7 +49,8 @@ export function sendError(res: ServerResponse, status: number, code: string, mes
   sendJson(res, status, { code, message, ...extra });
 }
 
-export async function readJson(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<Record<string, unknown>> {
+/** The raw request body, at most `maxBytes`. */
+export async function readBytes(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
@@ -57,7 +58,11 @@ export async function readJson(req: IncomingMessage, maxBytes = MAX_BODY_BYTES):
     if (size > maxBytes) throw new HttpError(413, 'body_too_large', 'Request body is too large');
     chunks.push(chunk as Buffer);
   }
-  const text = Buffer.concat(chunks).toString('utf8').trim();
+  return Buffer.concat(chunks);
+}
+
+export async function readJson(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<Record<string, unknown>> {
+  const text = (await readBytes(req, maxBytes)).toString('utf8').trim();
   if (!text) return {};
   let value: unknown;
   try {
@@ -67,6 +72,16 @@ export async function readJson(req: IncomingMessage, maxBytes = MAX_BODY_BYTES):
   }
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new HttpError(400, 'bad_request', 'Body must be a JSON object');
   return value as Record<string, unknown>;
+}
+
+/**
+ * The Cloudflare data center that took the phone's request, from the end of `CF-Ray` (`…-LAX`); empty off
+ * the tunnel. The ray id itself is not kept.
+ */
+export function edgeOf(req: IncomingMessage): { edge?: string } {
+  const ray = req.headers['cf-ray'];
+  const code = typeof ray === 'string' ? /-([A-Z]{3,4})$/.exec(ray.trim())?.[1] : undefined;
+  return code ? { edge: code } : {};
 }
 
 export function bearer(req: IncomingMessage): string | null {

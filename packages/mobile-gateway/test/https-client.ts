@@ -15,10 +15,10 @@ export function call(
   port: number,
   method: string,
   path: string,
-  options: { key?: string; body?: unknown; headers?: Record<string, string> } = {},
+  options: { key?: string; body?: unknown; raw?: Buffer; headers?: Record<string, string> } = {},
 ): Promise<Call> {
   return new Promise((resolve, reject) => {
-    const payload = options.body === undefined ? undefined : Buffer.from(JSON.stringify(options.body));
+    const payload = options.raw ?? (options.body === undefined ? undefined : Buffer.from(JSON.stringify(options.body)));
     const req = request(
       {
         host: '127.0.0.1',
@@ -30,7 +30,7 @@ export function call(
         headers: {
           ...(options.headers ?? {}),
           ...(options.key ? { authorization: `Bearer ${options.key}` } : {}),
-          ...(payload ? { 'content-type': 'application/json', 'content-length': payload.length } : {}),
+          ...(payload ? { 'content-type': options.raw ? 'application/octet-stream' : 'application/json', 'content-length': payload.length } : {}),
         },
       },
       (res) => {
