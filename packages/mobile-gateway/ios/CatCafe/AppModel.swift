@@ -1064,6 +1064,19 @@ final class AppModel {
         return !sheetShown && frontConversationId == conversationId
     }
 
+    /// The conversation he is looking at, the inbox sheet over it included (the sheet is opened from there and
+    /// closes back to it): the app is active and no drawer or dialog covers it. The inbox and the arrival banner
+    /// leave out its @, as the desktop does for the conversation on screen; nothing is written back.
+    var conversationInView: String? {
+        guard isActive && !dialogShown && !drawerOpen else { return nil }
+        if let workChatConversationId { return workChatConversationId }
+        if presentedWork != nil { return nil }
+        if let frontConversationId { return frontConversationId }
+        // The general conversation shown in its tab gives up focus while a sheet is up, but it is still under it.
+        guard selectedTab == .general, path.isEmpty else { return nil }
+        return home?.generalConversationId
+    }
+
     private func updateSheetFlag() {
         let next = showMore || showSettings || showStale || showQuiet || showTodo || presentedWork != nil
         guard next != sheetShown else { return }

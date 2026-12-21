@@ -2477,7 +2477,8 @@ class Handler(BaseHTTPRequestHandler):
                     if not any(row["id"] == item_id for row in STATE.todo_items):
                         STATE.todo_items.append({
                             "id": item_id, "version": "v1", "group": "mentions", "kind": "mention",
-                            "threadId": "thread_demo_phone", "threadTitle": "Another conversation",
+                            "threadId": body.get("threadId", "thread_demo_phone"),
+                            "threadTitle": body.get("threadTitle", "Another conversation"),
                             "catId": "codex63-astra", "at": now, "ask": "Can you review this?",
                             "mention": {"messageId": message_id, "content": "@you Can you review this?",
                                         "thread": {"leadId": item_id, "open": 1}},

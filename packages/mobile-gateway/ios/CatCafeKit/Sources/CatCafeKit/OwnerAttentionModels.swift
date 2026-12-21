@@ -474,6 +474,15 @@ public struct OwnerAttentionItem: Codable, Sendable, Hashable, Identifiable {
     public let reminder: OwnerAttentionReminderPayload?
 }
 
+extension OwnerAttentionItem {
+    /// An @ from the conversation `conversationId` (never when it is nil). While he is looking at that
+    /// conversation the inbox and the arrival banner leave these out; decisions, drafts and reminders stay.
+    public func isMention(in conversationId: String?) -> Bool {
+        guard let conversationId else { return false }
+        return kind == "mention" && threadId == conversationId
+    }
+}
+
 public struct OwnerAttentionSnapshotV1: Codable, Sendable {
     public let v: Int
     public let ownerUserId: String

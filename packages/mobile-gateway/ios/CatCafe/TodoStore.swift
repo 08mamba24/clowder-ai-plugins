@@ -332,8 +332,9 @@ final class TodoStore {
         return rows
     }
 
-    func visibleItems(in group: OwnerAttentionGroup) -> [OwnerAttentionItem] {
-        visibleItems.filter { $0.group == group }
+    /// The rows of `group`, without the @ of `conversationInView` (the conversation he is looking at).
+    func visibleItems(in group: OwnerAttentionGroup, besides conversationInView: String? = nil) -> [OwnerAttentionItem] {
+        visibleItems.filter { $0.group == group && !$0.isMention(in: conversationInView) }
     }
 
     /// Mirrors `mergeDisplayOrder` in desktop `host-attention-order.ts`.

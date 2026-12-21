@@ -313,4 +313,32 @@ final class PhoneLearningUITests: XCTestCase {
         mock.call("POST", "dev/inbox-arrival")
         XCTAssertFalse(banner.waitForExistence(timeout: 3), "A replay cannot announce the same row again")
     }
+
+    /// The conversation he is looking at keeps its own @ out of the arrival banner and the inbox, as the desktop
+    /// does; other conversations' @ still arrive, and leaving the conversation lists its @ again.
+    func testTheConversationOnScreenKeepsItsOwnMentionsQuiet() throws {
+        try launch()
+        element("star-thread_demo_main").tap()
+        wait(element("composerField"))
+        mock.call("POST", "dev/inbox-arrival", body: ["id": "msg_demo_here", "threadId": "thread_demo_main", "threadTitle": "Here"])
+        let here = "mention:msg_demo_here"
+        XCTAssertFalse(app.buttons["inboxArrival-\(here)"].waitForExistence(timeout: 4), "no banner for this conversation's own @")
+        mock.call("POST", "dev/inbox-arrival")
+        let elsewhere = app.buttons["inboxArrival-mention:msg_demo_live_mention"]
+        wait(elsewhere)
+        try shot("inbox-quiet-here-banner-elsewhere")
+
+        app.buttons["openTodoButton"].tap()
+        wait(element("todoMentionToggle-mention:msg_demo_live_mention"))
+        XCTAssertFalse(element("todoMentionToggle-\(here)").exists, "the inbox over this conversation leaves its @ out")
+        try shot("inbox-quiet-here-sheet")
+        app.buttons["todoCloseButton"].tap()
+        wait(element("composerField"))
+
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        wait(app.buttons["openTodoButton"])
+        app.buttons["openTodoButton"].tap()
+        wait(element("todoMentionToggle-\(here)"))
+        try shot("inbox-quiet-left-listed")
+    }
 }
