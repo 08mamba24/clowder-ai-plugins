@@ -232,6 +232,8 @@ export type MessageBlock =
       readonly links?: readonly CardLink[];
       readonly actions?: ReadonlyArray<{ readonly label: string }>;
       readonly resolution?: CardResolution;
+      /** The host card's `meta`, as written (a memory receipt's `memoryGroup` lives here). */
+      readonly meta?: Readonly<Record<string, unknown>>;
     }
   | WorkBlock
   | { readonly kind: 'images'; readonly title?: string; readonly items: readonly ImageItem[] }
@@ -367,6 +369,16 @@ export interface Message {
   readonly bubbles: readonly string[];
   /** The folded process card (cat replies with earlier parts or tool calls); null otherwise. */
   readonly process: MessageProcess | null;
+  /** The turn a cat reply answers, for folding that turn's memory receipts under it (see reply-turn.ts). */
+  readonly replyTurn?: ReplyTurn;
+}
+
+export interface ReplyTurn {
+  readonly invocationId: string;
+  /** The turn's own response (host lifecycle `response`); a turn without one is represented by its last reply. */
+  readonly response: boolean;
+  /** An ordinary reply showing words and no card or choice: it can carry the turn's folded memory receipts. */
+  readonly canHostMemory: boolean;
 }
 
 export interface MessageProcess {

@@ -3,7 +3,8 @@
  * `blocks`. Version 1 passes cards through, and shows galleries and work cards as pictures where the
  * gateway can serve them (images.ts); every other kind becomes a one-line placeholder.
  *
- * Upstream cards have `title`, `bodyMarkdown`, `tone`, `fields` and `actions` (label + action id);
+ * Upstream cards have `title`, `bodyMarkdown`, `tone`, `fields`, `actions` (label + action id) and `meta`
+ * (passed through as written: a memory receipt's rows are in `meta.memoryGroup`);
  * links to other conversations normally live in `bodyMarkdown` as `/thread/...` and `/group/...`
  * Markdown links, which the app parses itself. A structured `links` array is passed through when a
  * card carries one.
@@ -69,6 +70,7 @@ export function mapBlock(raw: unknown, resolutions?: ProposalResolutionLookup): 
         ? b.actions.flatMap((a) => (text((a as { label?: unknown } | null)?.label) ? [{ label: (a as { label: string }).label }] : []))
         : [];
     const links = cardLinks(b.links);
+    const meta = b.meta && typeof b.meta === 'object' && !Array.isArray(b.meta) ? (b.meta as Record<string, unknown>) : undefined;
     return {
       kind: 'card',
       title: typeof b.title === 'string' ? b.title : '',
@@ -78,6 +80,7 @@ export function mapBlock(raw: unknown, resolutions?: ProposalResolutionLookup): 
       ...(links.length ? { links } : {}),
       ...(actions.length ? { actions } : {}),
       ...(resolution ? { resolution } : {}),
+      ...(meta ? { meta } : {}),
     };
   }
   if (kind === 'file') {

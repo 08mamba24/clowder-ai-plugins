@@ -265,9 +265,17 @@ takes the key it handed out with it); revoking the watch leaves the phone.
   entries. Built-in labels use desktop copy keys. The detail steps may carry the same `toolCopyKey`.
   Clients keep authored lines and unrecognized tool names verbatim. On a prior gateway they display `brief` as supplied.
   The detail is fetched separately (`.../process`) so opening a conversation stays fast.
+- `replyTurn` (cat replies only; left out when the reply answers no turn of its own) is
+  `{"invocationId", "response", "canHostMemory"}`: the turn the reply belongs to (the host lifecycle's
+  `invocationId` for a `response`, otherwise the stream's turn), whether it is that turn's response, and whether it
+  can carry the turn's folded memory receipts (a reply showing words with no card or choice of its own). Same rules as
+  the web's `recallReplyInvocationId` and `canHostMemoryFold`; a cross-thread letter has none.
 - `blocks` carries what is attached to the message: cards and pictures. A card is
   `{"kind": "card", "title", "body" (Markdown), "tone"?, "fields"?: [{"label", "value"}],
-  "links"?: [{"label", "conversationId"?, "messageId"?, "groupId"?}], "actions"?: [{"label"}]}`.
+  "links"?: [{"label", "conversationId"?, "messageId"?, "groupId"?}], "actions"?: [{"label"}], "meta"?: {...}}`.
+  `meta` is the host card's `meta` as written (left out when the card has none). A memory receipt is a card whose
+  `meta.kind` is `memory_group`: its rows are `meta.memoryGroup` (`{v, groupId, rows, turnInvocationId}`), and the
+  app folds it under the reply of its turn the way the web chat does (see `replyTurn`).
   In the lead presentation `actions` are pressable and write 「<card title>：选「<label>」」
   into the draft (see above); in the plain presentation they are shown but not pressable.
   Pictures arrive as `{"kind": "images", "title"?, "items": [{"src", "alt"?, "caption"?}]}` (at least one item):
@@ -549,6 +557,7 @@ All routes below are explicitly allowlisted (never a generic reverse proxy), req
 - `GET /v1/config/thread-attention` → `GET /api/config/thread-attention` (attention groups for F128 group picker).
 - `GET /v1/cats/metadata` → `GET /api/cats` (full cat metadata for F128 effort & provider options).
 - `GET /v1/conversations/:id/draft` → `GET /api/threads/:id/composer-draft` (full draft text for the To-do Drafts group).
+- `GET /v1/memory/matters/:matterId/write-receipt?actorKey=&requestId=` → `GET /api/memory/matters/:matterId/write-receipt` (the fixed record of one matter write, read by a memory receipt row's `matterWriteRef`; both keys required, no others).
 - **F128 Thread Proposals**: `GET /v1/proposals/:id`, `POST /v1/proposals/:id/approve`, `POST /v1/proposals/:id/reject`, `POST /v1/proposals/:id/request-revision`, `POST /v1/proposals/request-revision`.
 - **F139 Schedule Mutation Proposals**: `GET /v1/schedule-proposals/:id`, `POST /v1/schedule-proposals/:id/approve`, `POST /v1/schedule-proposals/:id/reject`.
 - **F225 Session handoff** — `GET /v1/session-handoff/:id`, `POST /v1/session-handoff/:id/approve` and `POST /v1/session-handoff/:id/reject`. The read returns a nested `proposal`. Rejection optionally includes `feedback`.

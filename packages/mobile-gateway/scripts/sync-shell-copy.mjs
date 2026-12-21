@@ -12,13 +12,21 @@ const namespaces = new Set([
   'approvalEffectCopy', 'approvalHistoryCopy', 'approvalMemberCopy', 'approvalResultLineCopy',
   'chatApprovalReceiptCopy', 'chatComposerCopy', 'clipboardCopy', 'composerContextCopy', 'composerRoutingCopy',
   'conversationViewCopy', 'decisionResultCopy', 'domainApprovalCopy', 'effortCopy', 'handledHistoryCopy',
-  'headerCountsCopy', 'homeConstellationCopy', 'humanDispositionCopy', 'listenModeCopy', 'mailboxEntryCopy',
+  'headerCountsCopy', 'homeConstellationCopy', 'humanDispositionCopy', 'listenModeCopy', 'mailboxEntryCopy', 'memoryGroupCopy',
   'mailboxRuntimeCopy', 'mailboxV2Copy', 'mailboxV2RoundCopy', 'messageActionsCopy', 'messageReadingCopy',
   'newConversationCopy', 'originalApprovalCopy', 'processTalkCopy', 'proposalCardCopy', 'proposalResultCopy',
   'replyBodyCopy', 'replyLayersCopy', 'scheduleApprovalCopy', 'threadActionsCopy', 'threadProposalCopy',
   'workConversationCopy', 'worksPanelCopy', 'workspaceToolsCopy',
 ]);
 const individualKeys = new Set([
+  // Memory receipts in a conversation (Task 640 ②): the source lines of a matter write, as the desktop words them.
+  'memoryMatterDetailCopy.by', 'memoryMatterDetailCopy.citation', 'memoryMatterDetailCopy.conversation',
+  'memoryMatterDetailCopy.external', 'memoryMatterDetailCopy.location', 'memoryMatterDetailCopy.message',
+  'memoryMatterDetailCopy.missing', 'memoryMatterDetailCopy.pointer', 'memoryMatterDetailCopy.quoted',
+  'memoryMatterDetailCopy.replaced', 'memoryMatterDetailCopy.retiredEntry', 'memoryMatterDetailCopy.thread',
+  'memoryMatterDetailCopy.threadOnly', 'memoryMatterDetailCopy.unknownAuthor', 'memoryMatterDetailCopy.watcher',
+  'memoryMatterDetailCopy.you', 'memoryNotesLabels.watcherSummary', 'memoryNotesWords.sourceChanged',
+
   // Phone dictation (F124 1372) reuses the desktop microphone wording.
   'connectionCopy.open', 'microphoneCopy.noTranscript', 'microphoneCopy.opening', 'microphoneCopy.recording',
   'memorySearchWords.close', 'trajectoryCopy.error', 'trajectoryCopy.hidden',

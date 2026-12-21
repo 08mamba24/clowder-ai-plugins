@@ -960,9 +960,11 @@ public enum MessageBlock: Codable, Hashable, Sendable {
         public var links: [Link]?
         public var actions: [Action]?
         public var resolution: Resolution?
+        /// The host card's `meta` as written: a memory receipt's rows are `meta.memoryGroup` (see `MemoryReceipts`).
+        public var meta: JSONValue?
 
         public init(title: String, body: String? = nil, tone: String? = nil, fields: [Field]? = nil,
-                    links: [Link]? = nil, actions: [Action]? = nil, resolution: Resolution? = nil) {
+                    links: [Link]? = nil, actions: [Action]? = nil, resolution: Resolution? = nil, meta: JSONValue? = nil) {
             self.title = title
             self.body = body
             self.tone = tone
@@ -970,6 +972,7 @@ public enum MessageBlock: Codable, Hashable, Sendable {
             self.links = links
             self.actions = actions
             self.resolution = resolution
+            self.meta = meta
         }
     }
 
@@ -1066,10 +1069,13 @@ public struct Message: Codable, Hashable, Sendable, Identifiable {
     /// Cat replies only: what the cat did on the way, or `nil` when it had no earlier parts
     /// and no tool calls (and on older events).
     public var process: ProcessSummary?
+    /// Cat replies only: the turn the reply answers, for folding that turn's memory receipts under it.
+    /// `nil` for a reply that answers no turn of its own, and on older gateways.
+    public var replyTurn: ReplyTurn?
 
     public init(id: String, clientId: String? = nil, conversationId: String, author: Author, text: String,
                 at: EpochMs, quote: Quote? = nil, blocks: [MessageBlock] = [], earlier: [EarlierPart] = [],
-                bubbles: [String] = [], process: ProcessSummary? = nil) {
+                bubbles: [String] = [], process: ProcessSummary? = nil, replyTurn: ReplyTurn? = nil) {
         self.id = id
         self.clientId = clientId
         self.conversationId = conversationId
@@ -1081,9 +1087,10 @@ public struct Message: Codable, Hashable, Sendable, Identifiable {
         self.earlier = earlier
         self.bubbles = bubbles
         self.process = process
+        self.replyTurn = replyTurn
     }
 
-    enum CodingKeys: String, CodingKey { case id, clientId, conversationId, author, text, at, quote, blocks, earlier, bubbles, process, bodyPositions }
+    enum CodingKeys: String, CodingKey { case id, clientId, conversationId, author, text, at, quote, blocks, earlier, bubbles, process, bodyPositions, replyTurn }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -1099,6 +1106,22 @@ public struct Message: Codable, Hashable, Sendable, Identifiable {
         bodyPositions = try c.decodeIfPresent(ReplyPositions.self, forKey: .bodyPositions)
         bubbles = try c.decodeIfPresent([String].self, forKey: .bubbles) ?? []
         process = try c.decodeIfPresent(ProcessSummary.self, forKey: .process)
+        replyTurn = try? c.decodeIfPresent(ReplyTurn.self, forKey: .replyTurn)
+    }
+}
+
+/// The turn a cat reply answers (gateway `replyTurn`), as the web reads it for folding memory receipts.
+public struct ReplyTurn: Codable, Hashable, Sendable {
+    public var invocationId: String
+    /// The turn's own response; a turn without one is represented by its last reply.
+    public var response: Bool
+    /// An ordinary reply showing words and no card or choice: it can carry the turn's folded receipts.
+    public var canHostMemory: Bool
+
+    public init(invocationId: String, response: Bool, canHostMemory: Bool) {
+        self.invocationId = invocationId
+        self.response = response
+        self.canHostMemory = canHostMemory
     }
 }
 

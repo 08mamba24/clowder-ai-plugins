@@ -171,6 +171,14 @@ public final class GatewayClient: @unchecked Sendable {
         return try decode(WorkDetailResponse.self, data).work
     }
 
+    /// The fixed record of one matter write, read by a memory receipt row's `matterWriteRef`
+    /// (`GET /v1/memory/matters/:id/write-receipt` → the host's write receipt, as the web card reads it).
+    public func matterWriteReceipt(matterId: String, actorKey: String, requestId: String) async throws -> MatterWriteSnapshot {
+        let query = [URLQueryItem(name: "actorKey", value: actorKey), URLQueryItem(name: "requestId", value: requestId)]
+        let (data, _) = try await perform("GET", path: ["v1", "memory", "matters", matterId, "write-receipt"], query: query, timeout: 15)
+        return try decode(MatterWriteSnapshot.self, data)
+    }
+
     /// Raw bytes for a published work (HTML via `/api/works/command` `read-body`, or image/video range slice)
     /// via pinned TLS + Bearer auth.
     public func workContent(_ contentRef: String, revision: Int, threadId: String? = nil, kind: WorkMediaKind? = nil, range: String? = nil) async throws -> (data: Data, response: HTTPURLResponse) {

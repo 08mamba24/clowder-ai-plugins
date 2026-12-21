@@ -27,6 +27,7 @@ import { createHomeSettingsRoutes } from './home-settings-routes.js';
 import { serveMedia } from './media.js';
 import { createTasksRoutes } from './tasks-routes.js';
 import { serveSpeech } from './speech.js';
+import { createMemoryRoutes } from './memory-routes.js';
 import { createTodoRoutes } from './todo-routes.js';
 import { createWorksRoutes } from './works-routes.js';
 import {
@@ -683,6 +684,7 @@ export function createRoutes(s: RouteServices) {
   const works = createWorksRoutes(s, { requireNotRevoked });
   const tasks = createTasksRoutes(s, { requireNotRevoked, requireConversation });
   const todo = createTodoRoutes(s, { requireNotRevoked });
+  const memory = createMemoryRoutes(s);
 
   function decodeSegment(raw: string): string {
     try {
@@ -771,6 +773,8 @@ export function createRoutes(s: RouteServices) {
     await ready();
     if (method === 'GET' && path === '/v1/home') return sendJson(res, 200, s.sync.presenter().home());
     if (method === 'GET' && path === '/v1/cats') return sendJson(res, 200, { cats: s.sync.presenter().mentionCats() });
+    const matterWrite = path.match(/^\/v1\/memory\/matters\/([^/]+)\/write-receipt$/);
+    if (method === 'GET' && matterWrite) return memory.matterWriteReceipt(decodeSegment(matterWrite[1]!), url, res);
     if (method === 'GET' && path === '/v1/cats/metadata') return todo.catsMetadata(res);
     if (method === 'GET' && path === '/v1/config/thread-attention') return todo.threadAttentionConfig(res);
 

@@ -19,7 +19,7 @@ export interface TodoRouteGuards {
   readonly requireNotRevoked: (device: DeviceRecord) => void;
 }
 
-function safeId(raw: string, label: string, max = 600): string {
+export function safeId(raw: string, label: string, max = 600): string {
   const value = str(raw, max)?.trim();
   if (!value || value === '.' || value === '..' || CONTROL_OR_SLASH.test(value)) {
     throw new HttpError(400, 'bad_request', `Invalid ${label}`);
@@ -37,7 +37,7 @@ function pickAllowedQuery(url: URL, allowed: ReadonlySet<string>): string {
   return encoded ? `?${encoded}` : '';
 }
 
-function sendUpstreamRaw(res: ServerResponse, upstreamRes: RawResponse, options: { passCacheHeaders?: boolean } = {}): void {
+export function sendUpstreamRaw(res: ServerResponse, upstreamRes: RawResponse, options: { passCacheHeaders?: boolean } = {}): void {
   if (res.headersSent) {
     res.end();
     return;

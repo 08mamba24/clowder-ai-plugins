@@ -315,10 +315,17 @@ final class ConversationStore: TodoMentionReplySender {
 
     // MARK: Rows
 
-    var rows: [ConversationRow] {
+    /// Memory receipts folded as the web chat folds them (Landy 11-27, option A): under the reply of their turn, or in
+    /// place as one line. Reads of the receipts' matter writes are shared by the line and its opened cards.
+    var memoryLayout: MemoryReceipts.Layout { MemoryReceipts.fold(messages) }
+    let memoryReads = MatterWriteReads()
+
+    var rows: [ConversationRow] { rows(memoryLayout) }
+
+    func rows(_ layout: MemoryReceipts.Layout) -> [ConversationRow] {
         var rows: [ConversationRow] = []
         var previousAt: EpochMs?
-        for message in messages {
+        for message in layout.rows {
             if let previousAt, message.at - previousAt > 30 * 60 * 1000 {
                 rows.append(.divider(id: message.id, text: TimeText.short(message.at)))
             }
@@ -432,8 +439,17 @@ final class ConversationStore: TodoMentionReplySender {
     }
 
     /// The delivered messages among these rows (ids as in `rows`), in timeline order.
+    /// The messages on screen: the visible rows, and the memory receipts folded into them (their line is on screen).
     func messageIds(inRows rowIds: Set<String>) -> [String] {
-        messages.filter { rowIds.contains(ConversationRow.message($0).id) }.map(\.id)
+        let folds = memoryLayout.folds
+        return messages.filter { rowIds.contains(ConversationRow.message($0).id) }.flatMap { message in
+            [message.id] + (folds[message.id]?.receipts.map(\.id).filter { $0 != message.id } ?? [])
+        }
+    }
+
+    /// The row a message is drawn in: its own, or the one its folded memory receipt sits under.
+    func carrierId(of messageId: String) -> String {
+        memoryLayout.folds.first { $0.value.receipts.contains { $0.id == messageId } }?.key ?? messageId
     }
 
     /// The screen is (re)appearing: remember the newest message held before focus is sent and

@@ -333,6 +333,8 @@ def ensure_cert(cert_dir, host_name):
 
 class State:
     def __init__(self):
+        # Matter write receipts the phone reads for memory receipt rows: (matterId, actorKey, requestId) -> snapshot.
+        self.matter_writes = {}
         self.lock = threading.Condition()
         self.home = load_fixture("home.json")
         self.home_removed = set()
@@ -930,6 +932,57 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
                 }
                 self.conversations[cid] = convo
                 self.messages.setdefault(cid, [])
+
+    def seed_memory_receipts(self, cid="thread_demo_main"):
+        """A reply that wrote memory, as the host writes it: the reply (its turn's response), a receipt that wrote a
+        matter page and one that failed, both of that turn; then a receipt of a stopped turn with no reply to sit under."""
+        now = now_ms()
+        turn = "inv_demo_mem_%d" % now
+        reply = message(cid, "msg_demo_mem_reply_%d" % now, author(XIANXIAN), "示例：读书计划我改好了，顺手把结论记进了事情页。", now - 3_000)
+        reply["replyTurn"] = {"invocationId": turn, "response": True, "canHostMemory": True}
+
+        def receipt(mid, at, rows, turn_id=None):
+            group = {"v": 1, "groupId": "remember_" + mid, "rows": rows}
+            if turn_id:
+                group["turnInvocationId"] = turn_id
+            msg = message(cid, mid, author(XIANXIAN), "这次提交的 %d 项记忆" % len(rows), at,
+                          blocks=[{"kind": "card", "title": "这次记忆提交结果", "body": "",
+                                   "meta": {"kind": "memory_group", "memoryGroup": group}}])
+            msg["replyTurn"] = {"invocationId": turn_id or "inv_demo_mem_other", "response": False, "canHostMemory": False}
+            return msg
+
+        plan_ref = {"actorKey": "agent:opus55", "requestId": "req_demo_mem_%d_1" % now, "operation": "append", "revision": 3}
+        note_ref = {"actorKey": "agent:opus55", "requestId": "req_demo_mem_%d_2" % now, "operation": "create", "revision": 1}
+        written = receipt("msg_demo_mem_ok_%d" % now, now - 2_000, [{
+            "itemId": "item_1", "target": "matter", "statusCode": 200, "status": "applied",
+            "resultRef": "matter_demo_plan", "matterWriteRef": plan_ref, "turnInvocationId": turn}], turn)
+        failed = receipt("msg_demo_mem_fail_%d" % now, now - 1_500, [{
+            "itemId": "item_1", "target": "matter", "statusCode": 409, "error": "示例：这页刚被改过，没有写入"}], turn)
+        alone = receipt("msg_demo_mem_alone_%d" % now, now - 1_000, [{
+            "itemId": "item_1", "target": "matter", "statusCode": 201, "status": "applied",
+            "resultRef": "matter_demo_note", "matterWriteRef": note_ref}])
+        source = {"threadId": cid, "messageId": reply["id"], "sourceRevision": "1",
+                  "author": {"kind": "user", "userId": "default-user"}, "timestamp": now - 60_000}
+        with self.lock:
+            self.matter_writes[("matter_demo_plan", plan_ref["actorKey"], plan_ref["requestId"])] = {
+                "operation": "append", "matter": {"matterId": "matter_demo_plan", "title": "示例：十二月读书计划", "revision": 3},
+                "recordedAt": now - 2_000, "writer": {"kind": "agent", "catId": "opus55"},
+                "entries": [{"entryId": "entry_demo_1", "status": "active", "source": source, "sourceStatus": "current",
+                             "summary": "示例：读书计划改成每周两篇，周末复盘一次。",
+                             "summaryAuthor": {"kind": "agent", "catId": "opus55"}, "recordedAt": now - 2_000,
+                             "quote": "示例：一周两篇就够了，周末我们一起复盘。", "attribution": "author"}],
+            }
+            self.matter_writes[("matter_demo_note", note_ref["actorKey"], note_ref["requestId"])] = {
+                "operation": "create", "matter": {"matterId": "matter_demo_note", "title": "示例：听读稿的写法", "revision": 1},
+                "recordedAt": now - 1_000, "writer": {"kind": "agent", "catId": "opus55"},
+                "descriptionChange": {"before": "", "after": "示例：听读稿先讲结论，再讲来源。", "author": {"kind": "agent", "catId": "opus55"}},
+                "entries": [{"entryId": "entry_demo_2", "status": "active",
+                             "source": {"kind": "thread", "threadId": cid, "origin": "invocation"},
+                             "sourceStatus": "thread_only", "recordedAt": now - 1_000, "attribution": "author"}],
+            }
+        for msg in (reply, written, failed, alone):
+            self.add_message(msg)
+        return {"reply": reply["id"], "written": written["id"], "failed": failed["id"], "alone": alone["id"]}
 
     def seed_long_thread(self, cid="thread_demo_long", count=250):
         with self.lock:
@@ -2301,6 +2354,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, {"installed": True, "ready": STATE.speech_ready, "starting": False})
         if parts == ["v1", "works"]:
             return self.list_works(query)
+        if len(parts) == 5 and parts[:3] == ["v1", "memory", "matters"] and parts[4] == "write-receipt":
+            # The fixed record of one matter write (gateway passthrough to the host's write receipt).
+            with STATE.lock:
+                snapshot = STATE.matter_writes.get((parts[3], query.get("actorKey"), query.get("requestId")))
+            return self.send_json(200, snapshot) if snapshot else self.send_json(404, {"code": "not_found", "message": "No such write"})
         if len(parts) >= 3 and parts[:2] == ["v1", "works"]:
             ref = parts[2]
             if len(parts) == 3:
@@ -2451,6 +2509,9 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["dev", "general"]:
             STATE.set_general(body.get("conversationId"))
             return self.send_json(200, {"generalConversationId": STATE.home.get("generalConversationId")})
+        if parts == ["dev", "memory-receipts"]:
+            # A reply with its turn's memory receipts (one written, one failed) and a receipt with no reply to sit under.
+            return self.send_json(200, STATE.seed_memory_receipts(body.get("conversationId") or "thread_demo_main"))
         if parts == ["dev", "long-thread"]:
             convo = STATE.seed_long_thread(body.get("conversationId") or "thread_demo_long", int(body.get("count") or 250))
             return self.send_json(200, {"conversation": convo})
