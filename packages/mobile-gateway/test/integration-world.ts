@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createMobileGatewayPlugin } from '../src/index.ts';
 import { hostStar, startFakeUpstream, type FakeState } from './fake-upstream.ts';
+import type { Logger } from '../src/state/schedule.ts';
 import { memoryStorage, silentLog } from './helpers.ts';
 
 export const MIN = 60_000;
@@ -161,11 +162,11 @@ export function state(): FakeState {
   };
 }
 
-export async function boot(fake: FakeState) {
+export async function boot(fake: FakeState, options: { log?: Logger } = {}) {
   const upstream = await startFakeUpstream(fake);
   const dataPath = await mkdtemp(join(tmpdir(), 'mg-int-'));
   const storage = memoryStorage();
-  const host = { dataPath, storage, config: { get: async () => undefined }, log: silentLog };
+  const host = { dataPath, storage, config: { get: async () => undefined }, log: options.log ?? silentLog };
   // CI has no sips: the "thumbnail" here is the image itself.
   const definition = createMobileGatewayPlugin({ upstreamBase: upstream.url, webBase: upstream.url, bindHost: '127.0.0.1', listenPort: 0, resizeAvatar: async (image) => image }).create();
   const settings = definition.settings(host);

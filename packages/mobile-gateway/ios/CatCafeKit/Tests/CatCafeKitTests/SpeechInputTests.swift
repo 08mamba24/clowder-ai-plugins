@@ -54,10 +54,10 @@ final class SpeechInputTests: XCTestCase {
         return GatewayClient(endpoint: endpoint, deviceKey: "demo-key", protocolClasses: [SpeechInputStubProtocol.self])
     }
 
-    func testClientReadsStatusStartsTheSwitchAndSendsOneWindowAsBase64() async throws {
+    func testClientReadsStatusStartsTheSwitchAndSendsOnlyTheNewSamplesOfAWindow() async throws {
         let client = makeClient()
         var seen: [String] = []
-        var sentAudio: String?
+        var sent: (query: String?, type: String?, body: Data)?
         SpeechInputStubProtocol.handler = { request, body in
             let route = "\(request.httpMethod ?? "") \(request.url?.path ?? "")"
             seen.append(route)
@@ -67,7 +67,7 @@ final class SpeechInputTests: XCTestCase {
             case "POST /v1/speech/input/start":
                 return (200, Data(#"{"ok":true}"#.utf8))
             case "POST /v1/speech/input/transcribe":
-                sentAudio = (try JSONSerialization.jsonObject(with: body) as? [String: String])?["audio"]
+                sent = (request.url?.query, request.value(forHTTPHeaderField: "Content-Type"), body)
                 return (200, Data(#"{"text":"A draft"}"#.utf8))
             default:
                 return (404, Data(#"{"code":"not_found","message":"no"}"#.utf8))
@@ -77,10 +77,12 @@ final class SpeechInputTests: XCTestCase {
         let status = try await client.speechInputStatus()
         XCTAssertEqual(status, SpeechInputStatus(installed: true, ready: false, starting: true))
         try await client.startSpeechInput()
-        let wav = Data("RIFF-sample".utf8)
-        let text = try await client.transcribe(wav)
+        let pcm = Data([1, 0, 2, 0])
+        let text = try await client.transcribe(window: "ab12cd34-2", seq: 5, from: 3200, pcm: pcm)
         XCTAssertEqual(text, "A draft")
-        XCTAssertEqual(sentAudio, wav.base64EncodedString())
+        XCTAssertEqual(sent?.query, "window=ab12cd34-2&seq=5&from=3200")
+        XCTAssertEqual(sent?.type, "application/octet-stream")
+        XCTAssertEqual(sent?.body, pcm, "raw PCM, not base64 in JSON")
         XCTAssertEqual(seen, ["GET /v1/speech/input", "POST /v1/speech/input/start", "POST /v1/speech/input/transcribe"])
     }
 
@@ -90,30 +92,56 @@ final class SpeechInputTests: XCTestCase {
             (503, Data(#"{"code":"speech_unavailable","message":"Speech recognition on the Mac is not available"}"#.utf8))
         }
         do {
-            _ = try await client.transcribe(Data("RIFF".utf8))
+            _ = try await client.transcribe(window: "w-1", seq: 1, from: 0, pcm: Data([0, 0]))
             XCTFail("expected an error")
         } catch {
             XCTAssertEqual((error as? GatewayError)?.code, "speech_unavailable")
         }
     }
 
-    func testDictationFinalIncludesTailAndDoesNotRetranscribeWholeRecording() throws {
+    func testEachSampleCrossesTheLinkOnceAndTheFinalCarriesOnlyTheTail() throws {
         var capture = SpeechWindow()
         capture.append([Int16](repeating: 5050, count: 10_400))
         let partial = try XCTUnwrap(capture.take(finishing: false))
         XCTAssertFalse(partial.committed)
-        XCTAssertEqual(partial.audio.count, 44 + 2 * 10_400)
-        XCTAssertEqual(String(decoding: partial.audio.prefix(4), as: UTF8.self), "RIFF")
+        XCTAssertEqual(partial.window, 1)
+        XCTAssertEqual(partial.from, 0)
+        XCTAssertEqual(partial.pcm.count, 2 * 10_400)
+        XCTAssertEqual(Array(partial.pcm.prefix(2)), [0xBA, 0x13], "16-bit little-endian")
         XCTAssertNil(capture.take(finishing: false))
+        capture.confirm(partial)
+
         capture.append([Int16](repeating: 4100, count: 42_000))
         capture.append([Int16](repeating: 0, count: 4800))
         let sealed = try XCTUnwrap(capture.take(finishing: false))
         XCTAssertTrue(sealed.committed)
+        XCTAssertEqual(sealed.from, 10_400, "only what the gateway does not hold yet")
+        XCTAssertEqual(sealed.pcm.count, 2 * (57_200 - 10_400))
+        XCTAssertEqual(sealed.full.count, 57_200, "the whole window stays for a resend")
+        XCTAssertEqual(sealed.fromStart().pcm.count, 2 * 57_200)
+        capture.confirm(sealed)
+
         capture.append([Int16](repeating: 5200, count: 6000))
         let final = try XCTUnwrap(capture.take(finishing: true))
         XCTAssertTrue(final.committed)
-        XCTAssertEqual(final.audio.count, 44 + 12_000)
+        XCTAssertEqual(final.window, 2, "a sealed window is followed by a new one")
+        XCTAssertEqual(final.from, 0)
+        XCTAssertEqual(final.pcm.count, 12_000)
         XCTAssertNil(capture.take(finishing: true))
+    }
+
+    func testAPreviewThatNeverArrivedIsCoveredByTheNextPacket() throws {
+        var capture = SpeechWindow()
+        capture.append([Int16](repeating: 3000, count: 9_600))
+        let first = try XCTUnwrap(capture.take(finishing: false))
+        capture.confirm(first)
+        capture.append([Int16](repeating: 3000, count: 9_600))
+        // Sent, then cancelled when dictation stopped: never confirmed.
+        _ = try XCTUnwrap(capture.take(finishing: false))
+        capture.append([Int16](repeating: 3000, count: 1_000))
+        let final = try XCTUnwrap(capture.take(finishing: true))
+        XCTAssertEqual(final.from, 9_600, "starts at the last confirmed sample")
+        XCTAssertEqual(final.end, 20_200)
     }
 
     func testLongRecordingAlwaysMakesProgressInSmallWindows() {
@@ -121,7 +149,8 @@ final class SpeechInputTests: XCTestCase {
         capture.append([Int16](repeating: 2222, count: 16_000 * 29))
         var sizes: [Int] = []
         while let packet = capture.take(finishing: true) {
-            sizes.append(packet.audio.count - 44)
+            XCTAssertEqual(packet.from, 0)
+            sizes.append(packet.pcm.count)
         }
         XCTAssertEqual(sizes.reduce(0, +), 29 * 32_000)
         XCTAssertTrue(sizes.allSatisfy { $0 <= 6 * 32_000 })
