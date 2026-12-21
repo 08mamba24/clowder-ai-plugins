@@ -2349,12 +2349,15 @@ class Handler(BaseHTTPRequestHandler):
             STATE.continuation = "fail-once" if body.get("interruptWorks") else None
             STATE.disconnect_next_stream = bool(body.get("disconnectNextStream"))
             STATE.listen_position = {}
-            doc = "# Reading plan\n\n| 大问题 | 原来的题目 | 笔记 |\n|---|---|---|\n| 为什么 | 1、4 | **问题 A** |\n| 怎么做 | 2、3 | 练习 B |\n\n> Check this example.\n\n- First\n  - Nested\n\n```\nlet answer = 42\n```"
+            # Leading frontmatter, as cats write it on study notes: the reader starts at the heading.
+            doc = "---\ndoc_kind: study\ncreated: 2026-12-20\ntopics: [reading, plan]\n---\n\n# Reading plan\n\n| 大问题 | 原来的题目 | 笔记 |\n|---|---|---|\n| 为什么 | 1、4 | **问题 A** |\n| 怎么做 | 2、3 | 练习 B |\n\n> Check this example.\n\n- First\n  - Nested\n\n```\nlet answer = 42\n```"
+            # {"plainText": true}: the same words as a .txt file, which the reader shows as written.
+            doc_name, doc_mime = ("阅读计划.txt", "text/plain") if body.get("plainText") else ("阅读计划.md", "text/markdown")
             STATE.works[DEMO_DOC_REF] = {
-                "title": "阅读计划.md", "contentRef": DEMO_DOC_REF, "kind": "document", "mime": "text/markdown",
+                "title": doc_name, "contentRef": DEMO_DOC_REF, "kind": "document", "mime": doc_mime,
                 "currentOwnerRevision": 1, "revisions": [1], "threadId": "thread_demo_main",
                 "threadTitle": "家里的大事", "cat": XIANXIAN, "updatedAt": now_ms(),
-                "contents": {1: ("text/markdown; charset=utf-8", doc.encode())},
+                "contents": {1: (doc_mime + "; charset=utf-8", doc.encode())},
             }
             return self.send_json(200, {})
         if parts == ["dev", "new-message"]:
