@@ -5,7 +5,8 @@ import Observation
 import UIKit
 
 /// One player per pairing. Its lifetime is independent of the chat and work views.
-/// Only the current sentence and the next one can have outstanding audio.
+/// Only the current sentence and the next one can have outstanding audio: the next sentence is fetched
+/// once the current one has fully arrived, and each sentence plays without gaps (`StreamingVoice`).
 @Observable @MainActor
 final class ListeningPlayer {
     private(set) var title = ""
@@ -26,8 +27,7 @@ final class ListeningPlayer {
     private var transport: Task<Void, Never>?
     private var save: Task<Void, Never>?
     private var epoch = 0
-    private var player: AVAudioPlayer?
-    private var played: Double = 0
+    private let voice = StreamingVoice()
     private var resumeOffset: Double = 0
     private var persisted = false
     private var commands: [(MPRemoteCommand, Any)] = []
@@ -110,10 +110,8 @@ final class ListeningPlayer {
         epoch += 1
         let ticket = epoch
         transport?.cancel()
-        player?.stop()
-        player = nil
+        voice.changed = { [weak self] in self?.refreshWaiting() }
         index = target
-        played = 0
         resumeOffset = offset
         active = true
         problem = nil
@@ -121,56 +119,50 @@ final class ListeningPlayer {
         waiting = true
         guard let client else { fail(GatewayError.notPaired); return }
         guard lines.indices.contains(target) else { fail(GatewayError.decoding("Empty text")); return }
+        voice.rate = Float(document?.playbackRate ?? 1)
+        voice.begin(skipping: offset)
         // A paused start must not take the audio session back from the microphone; resume() activates it.
-        if !startPaused {
-            do { try activate() } catch { fail(error); return }
+        if startPaused {
+            voice.pause()
+        } else {
+            do { try activate(); try voice.resume() } catch { fail(error); return }
         }
         current = lines[index]
         nowPlaying()
         transport = Task {
             do {
-                // Start fetching the following sentence when the first chunk is playing.
                 var ahead: AsyncThrowingStream<Data, Error>?
                 for number in target..<count {
                     try Task.checkCancellation()
                     guard epoch == ticket else { return }
                     if number > target {
-                        played = 0
                         resumeOffset = 0
                         index = number
                         current = lines[number]
+                        voice.begin(skipping: 0)
                         checkpoint()
                         nowPlaying()
                     }
-                    waiting = true
                     let stream = ahead ?? client.speech(text: current, catId: catId)
                     ahead = nil
                     for try await data in stream {
                         try Task.checkCancellation()
                         guard epoch == ticket else { return }
-                        let clip = try AVAudioPlayer(data: data)
-                        if played + clip.duration <= resumeOffset {
-                            played += clip.duration
-                            continue
-                        }
-                        clip.enableRate = true
-                        clip.rate = Float(document?.playbackRate ?? 1)
-                        clip.currentTime = max(0, resumeOffset - played)
-                        player = clip
-                        waiting = false
-                        if !paused && !clip.play() { throw URLError(.cannotDecodeContentData) }
-                        if ahead == nil && number + 1 < count {
-                            ahead = client.speech(text: lines[number + 1], catId: catId)
-                        }
-                        var tick = 0
-                        while paused || clip.isPlaying {
-                            try await Task.sleep(for: .milliseconds(40))
-                            if !paused { tick += 1 }
-                            if tick == 125 { checkpoint(); tick = 0 }
-                        }
-                        try Task.checkCancellation()
-                        played += clip.duration
-                        player = nil
+                        try voice.append(data)
+                    }
+                    guard epoch == ticket else { return }
+                    voice.end()
+                    // The whole sentence is here (the Mac makes audio about twice as fast as it plays):
+                    // fetch the next one while this one plays.
+                    if number + 1 < count {
+                        ahead = client.speech(text: lines[number + 1], catId: catId)
+                    }
+                    var tick = 0
+                    while !voice.finished {
+                        try await Task.sleep(for: .milliseconds(40))
+                        guard epoch == ticket else { return }
+                        if !paused && !voice.waiting { tick += 1 }
+                        if tick == 125 { checkpoint(); tick = 0 }
                     }
                 }
                 guard epoch == ticket else { return }
@@ -180,10 +172,16 @@ final class ListeningPlayer {
         }
     }
 
+    /// Shown as loading while the sentence fills its buffer (at its start, or after the link fell behind).
+    private func refreshWaiting() {
+        let now = active && problem == nil && voice.waiting
+        if waiting != now { waiting = now }
+    }
+
     func pause() {
         guard active && !paused else { return }
         paused = true
-        player?.pause()
+        voice.pause()
         checkpoint()
         nowPlaying()
     }
@@ -191,9 +189,8 @@ final class ListeningPlayer {
     func resume() {
         guard active, paused else { return }
         if problem != nil { retry(); return }
-        do { try activate() } catch { fail(error); return }
+        do { try activate(); try voice.resume() } catch { fail(error); return }
         paused = false
-        if let player, !player.play() { fail(URLError(.cannotDecodeContentData)); return }
         nowPlaying()
     }
 
@@ -203,7 +200,8 @@ final class ListeningPlayer {
         let gateway = error as? GatewayError
         let disconnected = gateway?.isUnreachable == true || gateway?.code == "upstream_unavailable" || gateway == .notPaired
         problem = disconnected ? "mobile.listen.unreachable" : "listenModeCopy.statusError"
-        resumeOffset = max(resumeOffset, played + (player?.currentTime ?? 0))
+        voice.pause()
+        resumeOffset = max(resumeOffset, voice.position)
         checkpoint()
         nowPlaying()
     }
@@ -212,7 +210,7 @@ final class ListeningPlayer {
         guard let client, let document, document.sentences.indices.contains(index) else { return }
         let position = ListeningDocument.Position(
             anchor: document.sentences[finished ? 0 : index].anchor,
-            offsetSeconds: finished ? 0 : max(resumeOffset, played + (player?.currentTime ?? 0))
+            offsetSeconds: finished ? 0 : max(resumeOffset, voice.position)
         )
         let stamp = Int64(Date().timeIntervalSince1970 * 1000)
         let previous = save
@@ -239,8 +237,7 @@ final class ListeningPlayer {
         epoch += 1
         transport?.cancel()
         transport = nil
-        player?.stop()
-        player = nil
+        voice.shutdown()
         if sessionActive {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             for (command, token) in commands { command.removeTarget(token) }
