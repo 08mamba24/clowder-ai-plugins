@@ -35,6 +35,20 @@ public struct SpeechWindow {
             copy.from = 0
             return copy
         }
+
+        /// What to send once more after the gateway refused this packet, or nil to give up.
+        /// `window_restart`: the gateway lost the start of this window (it restarted, or the window sat idle), so the
+        /// whole window goes again. `window_stale` for the request still waited on: this very packet reached the
+        /// gateway already and only its answer was lost (the client then tried the next address with the same
+        /// number), so the same samples go again under a new number. Only once either way.
+        public func resend(after error: Error, again: Bool) -> Packet? {
+            guard !again else { return nil }
+            switch (error as? GatewayError)?.code {
+            case "window_restart": return fromStart()
+            case "window_stale": return self
+            default: return nil
+            }
+        }
     }
 
     private var samples: [Int16] = []

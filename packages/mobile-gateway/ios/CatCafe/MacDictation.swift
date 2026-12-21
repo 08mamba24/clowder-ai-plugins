@@ -194,9 +194,9 @@ final class MacDictation {
             } catch {
                 guard generation == ticket, inflight?.number == number else { return }
                 inflight = nil
-                // The gateway lost the start of this window (it restarted, or the window sat idle): send it whole once.
-                if !again, (error as? GatewayError)?.code == "window_restart" {
-                    send(packet.fromStart(), to: client, again: true)
+                // The gateway lost this window, or took this packet but its answer was lost: send once more.
+                if let retry = packet.resend(after: error, again: again) {
+                    send(retry, to: client, again: true)
                     return
                 }
                 if !packet.committed && state == .finishing {

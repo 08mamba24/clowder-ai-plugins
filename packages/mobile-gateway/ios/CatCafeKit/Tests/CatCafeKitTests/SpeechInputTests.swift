@@ -144,6 +144,48 @@ final class SpeechInputTests: XCTestCase {
         XCTAssertEqual(final.end, 20_200)
     }
 
+    /// On the LAN the client tries the IP, then the `.local` name, with the same request. When the gateway took the
+    /// packet but its answer was lost, the second address gets `window_stale` for the same number; the packet goes
+    /// once more under a new number instead of ending the dictation.
+    func testAPacketTakenWhoseAnswerWasLostIsSentOnceMoreUnderANewNumber() async throws {
+        final class Seen: @unchecked Sendable {
+            var taken: Set<String> = []
+            var attempts: [String] = []
+        }
+        let seen = Seen()
+        SpeechInputStubProtocol.handler = { request, _ in
+            let items = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let seq = items.first { $0.name == "seq" }?.value ?? ""
+            let from = items.first { $0.name == "from" }?.value ?? ""
+            seen.attempts.append("\(request.url!.host() ?? "")#\(seq)@\(from)")
+            if request.url!.host() == "192.168.1.20" {
+                seen.taken.insert(seq) // reached the gateway; the answer never came back
+                throw URLError(.timedOut)
+            }
+            if seen.taken.contains(seq) { return (409, Data(#"{"code":"window_stale","message":"late"}"#.utf8)) }
+            seen.taken.insert(seq)
+            return (200, Data(#"{"text":"示例"}"#.utf8))
+        }
+        let endpoint = GatewayEndpoint(host: "home-mac.local", ip: "192.168.1.20", port: 8443, fingerprint: "aa:bb")
+        let client = GatewayClient(endpoint: endpoint, deviceKey: "demo-key", protocolClasses: [SpeechInputStubProtocol.self])
+        var capture = SpeechWindow()
+        capture.append([Int16](repeating: 3000, count: 9_600))
+        let packet = try XCTUnwrap(capture.take(finishing: false))
+        var lost: Error?
+        do { _ = try await client.transcribe(window: "d-1", seq: 1, from: packet.from, pcm: packet.pcm) } catch { lost = error }
+        let error = try XCTUnwrap(lost)
+        XCTAssertEqual((error as? GatewayError)?.code, "window_stale")
+        let again = try XCTUnwrap(packet.resend(after: error, again: false))
+        XCTAssertEqual(again.from, packet.from, "the same samples, not the whole window")
+        let text = try await client.transcribe(window: "d-1", seq: 2, from: again.from, pcm: again.pcm)
+        XCTAssertEqual(text, "示例")
+        // The second try starts at the address that answered last.
+        XCTAssertEqual(seen.attempts, ["192.168.1.20#1@0", "home-mac.local#1@0", "home-mac.local#2@0"])
+        XCTAssertNil(again.resend(after: error, again: true), "only once")
+        XCTAssertEqual(packet.resend(after: GatewayError.http(status: 409, code: "window_restart", message: nil), again: false)?.from, 0)
+        XCTAssertNil(packet.resend(after: GatewayError.http(status: 503, code: "speech_unavailable", message: nil), again: false))
+    }
+
     func testLongRecordingAlwaysMakesProgressInSmallWindows() {
         var capture = SpeechWindow()
         capture.append([Int16](repeating: 2222, count: 16_000 * 29))
