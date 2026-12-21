@@ -211,7 +211,7 @@ test('home passes the host stars and waiting items through, with what the gatewa
     await until(async () => (await g.upstream.roomSize(`thread:${ROW12}`)) > 0 && (await g.upstream.roomSize(`thread:${PIN13}`)) > 0);
     assert.equal(await g.upstream.roomSize(`thread:${FOLD14}`), 0);
     const sse = events(g.port, g.key);
-    await new Promise((r) => setTimeout(r, 50));
+    await sse.opened;
     g.upstream.state.messages.set(ROW12, [msg(ROW12, 'opus55', Date.now(), { content: '示例：第十二行的新回话' })]);
     g.upstream.io.to(`thread:${ROW12}`).emit('agent_message', { type: 'done', catId: 'opus55', threadId: ROW12, isFinal: true });
     const pushed = await sse.waitFor((e) => e.event === 'message' && e.data.conversationId === ROW12);
@@ -223,7 +223,7 @@ test('home passes the host stars and waiting items through, with what the gatewa
     const reads = g.upstream.constellationReads.length;
     g.upstream.state.constellation.waiting.push(waitingItem('wait_demo_new', 'mention', ROW12, 'opus55', Date.now()));
     const sse = events(g.port, g.key);
-    await new Promise((r) => setTimeout(r, 50));
+    await sse.opened;
     g.mention(ROW12);
     await until(() => g.upstream.constellationReads.length > reads, 1500);
     const shown = await sse.waitFor((e) => e.event === 'home' && e.data.waiting.some((w: any) => w.id === 'wait_demo_new'));
@@ -233,7 +233,7 @@ test('home passes the host stars and waiting items through, with what the gatewa
 
   await t.test('Not now: forwarded to the host, gone from home at once (before the host is read again), then read again', async () => {
     const sse = events(g.port, g.key);
-    await new Promise((r) => setTimeout(r, 50));
+    await sse.opened;
     g.upstream.state.constellationStatus = 500; // the re-read fails: only the gateway's own drop can hide them
     const reads = g.upstream.constellationReads.length;
     const builtBefore = (await g.home()).version;
@@ -302,7 +302,7 @@ test('home passes the host stars and waiting items through, with what the gatewa
 
   await t.test('every home has a version: a home published after a read is newer, and an unchanged home is not published again', async () => {
     const sse = events(g.port, g.key);
-    await new Promise((r) => setTimeout(r, 50));
+    await sse.opened;
     const read = await g.home();
     assert.ok(Number.isSafeInteger(read.version));
     g.upstream.state.constellation.waiting.push(waitingItem('wait_demo_version', 'mention', ROW12, 'opus55', Date.now()));
@@ -370,7 +370,7 @@ test('home passes the host stars and waiting items through, with what the gatewa
 
   await t.test('忽略: forwarded in one call with session, CSRF and the local Origin; answered with run and version; home drops them', async () => {
     const sse = events(g.port, g.key);
-    await new Promise((r) => setTimeout(r, 50));
+    await sse.opened;
     const builtBefore = await g.home();
     const forwarded = g.upstream.dismissals.length;
     const res = await g.dismiss({ ids: ['stale_demo_main', 'stale_demo_main', 'x'.repeat(600)], reason: '  示例：这件已经在别处办了  ' });
@@ -423,7 +423,7 @@ test('home passes the host stars and waiting items through, with what the gatewa
 
   await t.test('order by activity: a newer message moves a star up, a cat starting moves it to the running group; each publishes', async () => {
     const sse = events(g.port, g.key);
-    await new Promise((r) => setTimeout(r, 50));
+    await sse.opened;
     const order = (home: any) => home.stars.map((c: any) => c.id);
     const before = order(await g.home());
     assert.ok(before.indexOf(ROW12) < before.indexOf(PIN13), JSON.stringify(before)); // ROW12 spoke more recently (the rooms test)
@@ -491,7 +491,7 @@ test('a host without home data (404) leaves home empty but working, logs once pe
 
   g.upstream.state.constellation = constellation();
   const sse = events(g.port, g.key);
-  await new Promise((r) => setTimeout(r, 50));
+  await sse.opened;
   await readAgain();
   const shown = await sse.waitFor((e) => e.event === 'home' && e.data.starsAsOf !== null);
   assert.equal(shown.data.stars[0].id, MAIN);
