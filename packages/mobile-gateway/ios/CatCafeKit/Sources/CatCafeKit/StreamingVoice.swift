@@ -1,3 +1,4 @@
+#if os(iOS) || os(macOS)
 import AVFoundation
 
 /// Plays one sentence's audio as it streams in, the chunks joined without gaps.
@@ -7,17 +8,25 @@ import AVFoundation
 /// scheduled on one player node, back to back. Playback starts once about a second is buffered (or the
 /// sentence has fully arrived), and when the link falls behind and the buffer runs dry it waits for
 /// another second instead of playing each late chunk the moment it lands.
+///
+/// When the engine stops under it (a route change, a call), the node drops everything still queued and reports
+/// it as played. Only buffers reported while the engine runs count as heard; the rest of the sentence is kept here
+/// and queued again from what was heard when the engine starts again.
 @MainActor
-final class StreamingVoice {
+public final class StreamingVoice {
     /// How much audio to hold before starting, or before going on after running dry.
-    static let bufferSeconds = 1.0
-    static let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
+    public static let bufferSeconds = 1.0
+    public static let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
 
     private let engine = AVAudioEngine()
     private let node = AVAudioPlayerNode()
     private let pitch = AVAudioUnitTimePitch()
     private var converters: [Double: AVAudioConverter] = [:]
-    private var sentence = 0
+    /// Bumped whenever what is queued on the node is thrown away (a new sentence, a restart, shutdown):
+    /// callbacks from an older queue do not count.
+    private var generation = 0
+    /// The sentence's audio as scheduled, in order, so it can be queued again after the engine stopped.
+    private var audio: [AVAudioPCMBuffer] = []
     private var skip: AVAudioFramePosition = 0
     private var skipped: AVAudioFramePosition = 0
     private var scheduled: AVAudioFramePosition = 0
@@ -29,18 +38,20 @@ final class StreamingVoice {
     private var paused = true
     nonisolated(unsafe) private var reconfigured: NSObjectProtocol?
     /// Called when `waiting` may have changed.
-    var changed: () -> Void = {}
+    public var changed: () -> Void = {}
 
-    init() {
+    public init() {
         engine.attach(node)
         engine.attach(pitch)
         engine.connect(node, to: pitch, format: Self.format)
         engine.connect(pitch, to: engine.mainMixerNode, format: Self.format)
-        // A route change (headphones out, a call) stops the engine; scheduled audio stays on the node.
+        // A route change stopped the engine and dropped the queue: go on from what was heard (or wait, if paused).
         reconfigured = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine,
                                                               queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, !self.paused else { return }
+                guard let self else { return }
+                self.generation += 1
+                guard !self.paused else { return }
                 try? self.resume()
             }
         }
@@ -51,21 +62,22 @@ final class StreamingVoice {
     }
 
     /// Still filling the buffer (start of a sentence, or after the link fell behind).
-    var waiting: Bool { buffering && !finished }
+    public var waiting: Bool { buffering && !finished }
     /// Every sample of the sentence has arrived and been played.
-    var finished: Bool { ended && held.isEmpty && played == scheduled }
+    public var finished: Bool { ended && held.isEmpty && played == scheduled }
     /// Seconds into the sentence that have been played (a skipped start counts).
-    var position: Double { Double(skipped + played) / Self.format.sampleRate }
+    public var position: Double { Double(skipped + played) / Self.format.sampleRate }
 
-    var rate: Float {
+    public var rate: Float {
         get { pitch.rate }
         set { pitch.rate = newValue }
     }
 
     /// A new sentence, its first `skipping` seconds already heard.
-    func begin(skipping seconds: Double) {
-        sentence += 1
+    public func begin(skipping seconds: Double) {
+        generation += 1
         node.stop()
+        audio = []
         skip = AVAudioFramePosition(max(0, seconds) * Self.format.sampleRate)
         skipped = 0
         scheduled = 0
@@ -79,7 +91,7 @@ final class StreamingVoice {
     }
 
     /// One chunk as the Mac sent it (a WAV, or an MP3 for a cached sentence).
-    func append(_ data: Data) throws {
+    public func append(_ data: Data) throws {
         guard let buffer = try trim(convert(Self.decode(data))) else { return }
         if buffering {
             held.append(buffer)
@@ -91,29 +103,34 @@ final class StreamingVoice {
     }
 
     /// The sentence has fully arrived: play whatever is held.
-    func end() {
+    public func end() {
         ended = true
         release()
     }
 
-    func pause() {
+    public func pause() {
         paused = true
         node.pause()
     }
 
-    /// Takes the output; call with the audio session active.
-    func resume() throws {
+    /// Takes the output; call with the audio session active. An engine that had stopped lost its queue:
+    /// the rest of the sentence is queued again from what was heard.
+    public func resume() throws {
         paused = false
-        if !engine.isRunning { try engine.start() }
+        if !engine.isRunning {
+            requeue()
+            try engine.start()
+        }
         node.play()
     }
 
-    func shutdown() {
-        sentence += 1
+    public func shutdown() {
+        generation += 1
         paused = true
         node.stop()
         engine.stop()
         held = []
+        audio = []
     }
 
     private func release() {
@@ -126,16 +143,40 @@ final class StreamingVoice {
     }
 
     private func schedule(_ buffer: AVAudioPCMBuffer) {
+        audio.append(buffer)
+        scheduled += AVAudioFramePosition(buffer.frameLength)
+        enqueue(buffer)
+    }
+
+    private func enqueue(_ buffer: AVAudioPCMBuffer) {
         let frames = AVAudioFramePosition(buffer.frameLength)
-        scheduled += frames
-        let ticket = sentence
+        let ticket = generation
         node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-            Task { @MainActor in self?.playedBack(frames, sentence: ticket) }
+            Task { @MainActor in self?.playedBack(frames, generation: ticket) }
         }
     }
 
-    private func playedBack(_ frames: AVAudioFramePosition, sentence ticket: Int) {
-        guard ticket == sentence else { return }
+    /// Clears the node and queues the sentence again from the first frame not yet heard.
+    private func requeue() {
+        generation += 1
+        node.stop()
+        var at: AVAudioFramePosition = 0
+        for buffer in audio {
+            let length = AVAudioFramePosition(buffer.frameLength)
+            defer { at += length }
+            guard at + length > played else { continue }
+            let offset = max(0, played - at)
+            if offset == 0 {
+                enqueue(buffer)
+            } else if let rest = Self.slice(buffer, from: offset) {
+                enqueue(rest)
+            }
+        }
+    }
+
+    private func playedBack(_ frames: AVAudioFramePosition, generation ticket: Int) {
+        // A buffer reported while the engine is stopped was dropped, not heard.
+        guard ticket == generation, engine.isRunning else { return }
         played += frames
         // Ran dry before the sentence finished arriving: hold the next second rather than stutter.
         if played == scheduled && !ended && !buffering {
@@ -153,12 +194,19 @@ final class StreamingVoice {
             skipped += length
             return nil
         }
-        let keep = AVAudioFrameCount(length - remaining)
-        guard let rest = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: keep),
-              let from = buffer.floatChannelData, let to = rest.floatChannelData else { return buffer }
-        to[0].update(from: from[0].advanced(by: Int(remaining)), count: Int(keep))
-        rest.frameLength = keep
         skipped = skip
+        return Self.slice(buffer, from: remaining) ?? buffer
+    }
+
+    /// The buffer from frame `offset` on (mono Float32).
+    static func slice(_ buffer: AVAudioPCMBuffer, from offset: AVAudioFramePosition) -> AVAudioPCMBuffer? {
+        let length = AVAudioFramePosition(buffer.frameLength)
+        guard offset > 0, offset < length else { return offset <= 0 ? buffer : nil }
+        let keep = AVAudioFrameCount(length - offset)
+        guard let rest = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: keep),
+              let from = buffer.floatChannelData, let to = rest.floatChannelData else { return nil }
+        to[0].update(from: from[0].advanced(by: Int(offset)), count: Int(keep))
+        rest.frameLength = keep
         return rest
     }
 
@@ -235,3 +283,13 @@ final class StreamingVoice {
         return nil
     }
 }
+
+extension StreamingVoice {
+    /// Tests: what the system does on a route change. The engine stops (the node drops its queue and reports it
+    /// as played), then, `notify`ing, says its configuration changed.
+    func routeChanged(notify: Bool) {
+        engine.stop()
+        if notify { NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: engine) }
+    }
+}
+#endif

@@ -34,6 +34,7 @@ final class ListeningPlayer {
     /// Whether this player holds the audio session for playback; resume() takes it, a paused start does not.
     private(set) var sessionActive = false
     private var interruptions: Task<Void, Never>?
+    private var routeChanges: Task<Void, Never>?
 
     func read(_ text: String, as catId: String?, title: String, via client: GatewayClient?) {
         stop()
@@ -244,6 +245,8 @@ final class ListeningPlayer {
             commands.removeAll()
             interruptions?.cancel()
             interruptions = nil
+            routeChanges?.cancel()
+            routeChanges = nil
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             sessionActive = false
         }
@@ -291,6 +294,14 @@ final class ListeningPlayer {
             for await notification in NotificationCenter.default.notifications(named: AVAudioSession.interruptionNotification) {
                 if let type = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                    type == AVAudioSession.InterruptionType.began.rawValue { self?.pause() }
+            }
+        }
+        // As iOS players do: the headphones or speaker it was playing on went away (unplugged, Bluetooth gone),
+        // so pause rather than carry on aloud. A device that comes in takes over without a pause.
+        routeChanges = Task { [weak self] in
+            for await notification in NotificationCenter.default.notifications(named: AVAudioSession.routeChangeNotification) {
+                if let reason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                   reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { self?.pause() }
             }
         }
     }
