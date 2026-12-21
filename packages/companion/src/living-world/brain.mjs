@@ -275,7 +275,10 @@ function catHit(px, py) {
 // moves, for a clip entered from its hub.
 // While he can leave (joinStep), the brain is asked every frame what comes next. `ask` is that question: a clip it has a
 // join to starts at once; anything else (a hold, a clip without a join) leaves him moving on in this one, to be asked again,
-// and at its last frame ended() decides as ever. So whatever decides must be free of side effects until it may go (can()).
+// and at its last frame ended() decides as ever. So whatever decides changes nothing until it may go (can()), but for what
+// is true whether he leaves now or later, and is meant to be kept from one asking to the next: a choice drawn once for this
+// play (P.after: what he does once he has it; P.eager: how early he springs at this plane), the high plane that has gone by
+// (P.high off), and the hand's lure counting from the frame he is down for it (P.ready). Never a count of tries or chases.
 let ask = null;
 const can = name => !ask || !!ask.into[name];
 /** the frame a clip will start at if it is played now */
@@ -1512,7 +1515,8 @@ function startLeap() {
 // to where they pin it at pinLandingFrame, and there it is the caught one, still nose to him. Not there: it flies on, a miss
 function leapBeat() {
   const L = cat.leap, P = cat.play, Q = plane, c = leapC(), i = cat.i, f = cat.facing;
-  if (!P || P !== L.play || !Q || P.result) return;
+  if (!P || P !== L.play || P.result) return;
+  if (!Q || Q !== P.toy) { if (i >= c.pinLandingFrame) { P.result = 'gone'; squash(0.09); } return; }   // another was thrown while he was up: he just lands
   if (!L.clapped && i >= c.clapFrame) {
     L.clapped = true;
     const [px, ph] = heldAt(c.clapFrame, L.x0, f);
@@ -1634,10 +1638,11 @@ function planeAim() {
   return planePawX();
 }
 // each displayed frame of the pounce at the plane (pounceBeat): the paw tip is down from plant on (the pounce keeps it in
-// one place); the first time the plane lies under it, it stops; at pinLandingFrame it is caught, or it got away
+// one place); the first time the plane lies under it, it stops; at pinLandingFrame it is caught, or it got away. Only the
+// plane he sprang at (P.toy): one thrown meanwhile has a play of its own coming (giftStep)
 function planeBeat() {
   const P = cat.play, c = C['ball-pounce'], i = cat.i, Q = plane;
-  if (!P || P.mode !== 'plane' || !Q || !cat.pounce || i < c.plant || P.result) return;
+  if (!P || P.mode !== 'plane' || !Q || Q !== P.toy || !cat.pounce || i < c.plant || P.result) return;
   const paw = cat.pounce.x38 + cat.facing * (c.tip[c.pinLandingFrame] - REFX) * V.k;
   const low = Q.phase !== 'fly' || Q.h <= PLANE_PIN_H * S.size;   // down, or a breath from touching down: his paws bring it down
   if (!P.pinned && low && Math.abs(paw - Q.x) <= planeLen() / 2) {
@@ -1708,7 +1713,9 @@ function playDecide(hub, from) {
   if (cat.goalVer !== S.goalVer || P.end) {   // leaving: out of the crouch standing up, off the pin sitting up first
     if (hub === 'CROUCH') return playBack('ws-to-crouch');
     if (hub === 'PIN') return play('pounce-to-ss');
-    cat.play = null; return decide(hub, from);
+    cat.play = null;
+    if (gift) return hold(hub, 48);   // left it for another toy: that one now (giftStep, next frame), before any plans of his own
+    return decide(hub, from);
   }
   if (P.phase === 'start') {   // the lure (or a gift): up from where he sits
     if (P.gift && hub === 'LOAF') return play('loaf-to-ss');   // a gift gets him up from a loaf or a nap too
@@ -2097,12 +2104,14 @@ function becomeStill() {
   cat.leap = null;
 }
 // every frame he is held still, and so for what your hand does meanwhile (Terra #339: a ball let go then hung in the air):
-// nothing moves; it is simply where it would come to rest. The plane down where it lands (or where his paws had it), a
+// nothing moves; it is simply where it would come to rest. The plane down where it lands (or where his paws had it: in
+// them, or under them and still sinking, which updatePlane is no longer there to finish), a
 // ball let go or rolling at its stop on the floor (one set against the top edge stays up there: throwBall decided that),
 // on screen; a toy given is just there (giveBall, giveDraft, givePlane), with nothing for him to go after
 function settleStill() {
   if (plane && (plane.phase === 'fly' || plane.phase === 'slide')) Object.assign(plane, { phase: 'rest', x: plane.rest, h: 0, pitch: 0, v: 0, fly: null, landedAt: -1e9 });
   if (plane && plane.phase === 'held') Object.assign(plane, { phase: 'caught', h: 0, pitch: 0, held: null, landedAt: -1e9 });
+  if (plane && plane.h) Object.assign(plane, { h: 0, pitch: 0 });
   if (ball && !ball.held && (ball.air || ball.v || ball.vx || ball.vh || (!ball.ceil && ball.h))) {
     Object.assign(ball, { x: ball.ceil ? ball.x : stillStop(), h: ball.ceil ? ballTop() : 0, v: 0, a: 0, vx: 0, vh: 0, air: false });
   }
@@ -2311,7 +2320,7 @@ function giftStep() {
   if (k === 'plane') {   // he gets up at once and watches it come down (playDecide holds him standing till it stops)
     if (!plane || plane.phase === 'caught') { gift = null; return; }
     gift = null; cat.goalVer = S.goalVer; cat.path = null;
-    cat.play = { mode: 'plane', phase: 'start', kick: true, gift: true, tries: 0, w: 0, high: !!(plane.fly && plane.fly.high) };
+    cat.play = { mode: 'plane', phase: 'start', kick: true, gift: true, tries: 0, w: 0, high: !!(plane.fly && plane.fly.high), toy: plane };
     return;
   }
   if (k === 'draft') { gift = null; layGiftDraft(); }
