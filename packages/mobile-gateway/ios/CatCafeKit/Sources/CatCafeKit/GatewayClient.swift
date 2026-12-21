@@ -171,6 +171,16 @@ public final class GatewayClient: @unchecked Sendable {
         return try decode(WorkDetailResponse.self, data).work
     }
 
+    /// `PATCH /v1/conversations/:id/messages/:messageId/block-state`: saves which options answered a choice, after the
+    /// answer was sent (web `patchBlockState`). The host refuses with 4xx when the message or block is not the owner's
+    /// choice; the caller retries only a transient failure.
+    public func saveChoice(conversationId: String, messageId: String, blockId: String, selectedIds: [String]) async throws {
+        let payload: [String: Any] = ["blockId": blockId, "selectedIds": selectedIds]
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        _ = try await perform("PATCH", path: ["v1", "conversations", conversationId, "messages", messageId, "block-state"],
+                              body: body, timeout: 15)
+    }
+
     /// The fixed record of one matter write, read by a memory receipt row's `matterWriteRef`
     /// (`GET /v1/memory/matters/:id/write-receipt` → the host's write receipt, as the web card reads it).
     public func matterWriteReceipt(matterId: String, actorKey: String, requestId: String) async throws -> MatterWriteSnapshot {
@@ -297,20 +307,22 @@ public final class GatewayClient: @unchecked Sendable {
     public func send(_ id: String, clientId: String, text: String, images: [OutgoingImage]? = nil,
                      files: [OutgoingFile]? = nil, quote: OutgoingQuote? = nil,
                      draftRevision: Int? = nil, expectTo: [String]? = nil,
-                     replyTo: String? = nil, mentions: [String]? = nil,
+                     replyTo: String? = nil, mentions: [String]? = nil, whisperTo: [String]? = nil,
                      retry: Bool = false) async throws -> SendMessageResponse {
         let pictures = images?.isEmpty == false ? images : nil
         let attachments = files?.isEmpty == false ? files : nil
         let targetMentions = mentions?.isEmpty == false ? mentions : nil
+        let whisper = whisperTo?.isEmpty == false ? whisperTo : nil
         let body = try encoder.encode(SendMessageRequest(clientId: clientId, text: text, draftRevision: draftRevision, expectTo: expectTo,
                                                          replyTo: replyTo, mentions: targetMentions,
-                                                         retry: retry ? true : nil, images: pictures, files: attachments, quote: quote))
+                                                         retry: retry ? true : nil, images: pictures, files: attachments, quote: quote,
+                                                         whisperTo: whisper))
         // If an earlier address timed out or dropped after the request may have reached the gateway,
         // subsequent candidate addresses must treat it as a retry so the host receipt settles it.
         let retryBody: (() throws -> Data)? = retry ? nil : { [encoder] in
             try encoder.encode(SendMessageRequest(clientId: clientId, text: text, draftRevision: draftRevision, expectTo: expectTo,
                                                   replyTo: replyTo, mentions: targetMentions,
-                                                  retry: true, images: pictures, files: attachments, quote: quote))
+                                                  retry: true, images: pictures, files: attachments, quote: quote, whisperTo: whisper))
         }
         // Pictures and files are megabytes over home Wi-Fi; the host also has to store them before it answers. Not 60: that is
         // URLRequest's default, which URLSession takes as unset and replaces with the session's 10 seconds.

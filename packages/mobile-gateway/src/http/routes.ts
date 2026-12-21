@@ -27,6 +27,7 @@ import { createHomeSettingsRoutes } from './home-settings-routes.js';
 import { serveMedia } from './media.js';
 import { createTasksRoutes } from './tasks-routes.js';
 import { serveSpeech } from './speech.js';
+import { createChoiceRoutes } from './choice-routes.js';
 import { createMemoryRoutes } from './memory-routes.js';
 import { createTodoRoutes } from './todo-routes.js';
 import { createWorksRoutes } from './works-routes.js';
@@ -80,6 +81,8 @@ interface OwnerSend {
   mentions: string[] | null;
   /** Source message id this send replies to (e.g. To-do `@you` inline reply); null when none. */
   replyTo: string | null;
+  /** A whisper to these cats (an answer to a choice asked in a whisper stays one); absent or null for ordinary sends. */
+  whisperTo?: string[] | null;
   draftRevision: number | null;
   /** Pictures sent with the words (a multipart send); null when none. */
   images: SendImage[] | null;
@@ -280,6 +283,11 @@ export function createRoutes(s: RouteServices) {
     const mentions = body.mentions === undefined || body.mentions === null ? null : catIdList(body.mentions);
     if (mentions === undefined) throw new HttpError(400, 'bad_request', `mentions must be 1 to ${MAX_TARGETS} distinct cat ids`);
     if (expectTo && mentions) throw new HttpError(400, 'bad_request', 'expectTo and mentions cannot be used together');
+    const whisperTo = body.whisperTo === undefined || body.whisperTo === null ? null : catIdList(body.whisperTo);
+    if (whisperTo === undefined) throw new HttpError(400, 'bad_request', `whisperTo must be 1 to ${MAX_TARGETS} distinct cat ids`);
+    // The host refuses a whisper with confirmed targets; a whisper carries words only here.
+    if (whisperTo && expectTo) throw new HttpError(400, 'bad_request', 'expectTo and whisperTo cannot be used together');
+    if (whisperTo && (images || files)) throw new HttpError(400, 'bad_request', 'a whisper cannot carry pictures or files');
     let replyTo: string | null = null;
     if (body.replyTo !== undefined && body.replyTo !== null) {
       const parsed = str(body.replyTo, 100)?.trim();
@@ -301,7 +309,7 @@ export function createRoutes(s: RouteServices) {
     // of an answered one gets that answer again.
     if (!entry || (retry && entry.answered)) {
       await requireConversation(threadId);
-      const send: OwnerSend = { threadId, clientId, text, expectTo, mentions, replyTo, draftRevision, images, files, quote };
+      const send: OwnerSend = { threadId, clientId, text, expectTo, mentions, replyTo, whisperTo, draftRevision, images, files, quote };
       const result = retry ? finishRetry(send) : firstSend(send);
       const fresh: SentEntry = { threadId, result, answered: false };
       entry = fresh;
@@ -365,7 +373,7 @@ export function createRoutes(s: RouteServices) {
    * as explicit target cats (without either, the host reads the text's @s or the conversation's rule),
    * and optional `replyTo` binding to the source message; returns the id it answered with.
    */
-  async function post({ threadId, clientId, text, expectTo, mentions, replyTo, images, files, quote }: OwnerSend): Promise<string> {
+  async function post({ threadId, clientId, text, expectTo, mentions, replyTo, whisperTo, images, files, quote }: OwnerSend): Promise<string> {
     const contextAttachments = quote
       ? [buildQuoteContextAttachment(threadId, quote, s.store.rawMessageContent(threadId, quote.messageId))]
       : null;
@@ -389,6 +397,7 @@ export function createRoutes(s: RouteServices) {
             ...(expectTo ? { confirmedTargetCats: [...expectTo] } : {}),
             ...(mentions ? { mentions: [...mentions] } : {}),
             ...(replyTo ? { replyTo } : {}),
+            ...(whisperTo ? { visibility: 'whisper', whisperTo: [...whisperTo] } : {}),
             ...(contextAttachments ? { contextAttachments } : {}),
           });
     } catch (error) {
@@ -685,6 +694,7 @@ export function createRoutes(s: RouteServices) {
   const tasks = createTasksRoutes(s, { requireNotRevoked, requireConversation });
   const todo = createTodoRoutes(s, { requireNotRevoked });
   const memory = createMemoryRoutes(s);
+  const choice = createChoiceRoutes(s, requireConversation);
 
   function decodeSegment(raw: string): string {
     try {
@@ -886,6 +896,11 @@ export function createRoutes(s: RouteServices) {
       const body = s.sync.presenter().group(id);
       if (!body) throw new HttpError(404, 'group_not_found', 'No such group');
       return sendJson(res, 200, body);
+    }
+    const blockState = path.match(/^\/v1\/conversations\/([^/]+)\/messages\/([^/]+)\/block-state$/);
+    if (blockState) {
+      if (method !== 'PATCH') throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
+      return choice.saveAnswer(decodeURIComponent(blockState[1]!), decodeURIComponent(blockState[2]!), req, res);
     }
     const processMatch = path.match(/^\/v1\/conversations\/([^/]+)\/messages\/([^/]+)\/process$/);
     if (processMatch) {

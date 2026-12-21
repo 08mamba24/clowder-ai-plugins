@@ -38,6 +38,8 @@ struct PendingMessage: Codable, Hashable, Identifiable {
     var replyTo: String? = nil
     /// Explicit target cats when overriding ordinary thread routing (mutually exclusive with `expectTo`).
     var mentions: [String]? = nil
+    /// A whisper to these cats (an answer to a choice asked in a whisper); nil for ordinary sends and older outboxes.
+    var whisperTo: [String]? = nil
     /// Whether it has gone out to the gateway at least once; nil in outboxes from older builds (taken as yes).
     /// After that, every send of it is a retry: the gateway finishes that send and says "not sent" only when certain.
     var transmitted: Bool? = nil
@@ -319,6 +321,8 @@ final class ConversationStore: TodoMentionReplySender {
     /// place as one line. Reads of the receipts' matter writes are shared by the line and its opened cards.
     var memoryLayout: MemoryReceipts.Layout { MemoryReceipts.fold(messages) }
     let memoryReads = MatterWriteReads()
+    /// Choices answered from this phone, until the host's own block state arrives (see ChoiceViews).
+    let choiceAnswers = ChoiceAnswers()
 
     var rows: [ConversationRow] { rows(memoryLayout) }
 
@@ -716,7 +720,7 @@ final class ConversationStore: TodoMentionReplySender {
     /// entry without touching this conversation's composer draft or toast, letting the caller keep its own draft.
     func sendAndAwait(_ raw: String, images: [OutgoingImage] = [], files: [OutgoingFile] = [], quote: OutgoingQuote? = nil,
                       draftRevision: Int? = nil, expectTo: [String]? = nil, replyTo: String? = nil, mentions: [String]? = nil,
-                      clientId explicitClientId: String? = nil,
+                      whisperTo: [String]? = nil, clientId explicitClientId: String? = nil,
                       returnToComposerOnRefusal: Bool = false) async -> SendDeliveryOutcome {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !images.isEmpty || !files.isEmpty || quote != nil else {
@@ -740,6 +744,7 @@ final class ConversationStore: TodoMentionReplySender {
                 if pending[index].transmitted == false {
                     pending[index].replyTo = replyTo
                     pending[index].mentions = mentions
+                    pending[index].whisperTo = whisperTo
                 } else {
                     persistOutbox()
                 }
@@ -749,7 +754,7 @@ final class ConversationStore: TodoMentionReplySender {
         }
         let message = PendingMessage(clientId: clientId, text: text, createdAt: Date().epochMs,
                                      state: .sending, draftRevision: draftRevision, expectTo: expectTo,
-                                     replyTo: replyTo, mentions: mentions, transmitted: false,
+                                     replyTo: replyTo, mentions: mentions, whisperTo: whisperTo, transmitted: false,
                                      images: images.isEmpty ? nil : images,
                                      files: files.isEmpty ? nil : files,
                                      quote: quote)
@@ -825,7 +830,8 @@ final class ConversationStore: TodoMentionReplySender {
             let response = try await client.send(id, clientId: clientId, text: message.text, images: message.images,
                                                  files: message.files, quote: message.quote,
                                                  draftRevision: message.draftRevision, expectTo: message.expectTo,
-                                                 replyTo: message.replyTo, mentions: message.mentions, retry: retry)
+                                                 replyTo: message.replyTo, mentions: message.mentions,
+                                                 whisperTo: message.whisperTo, retry: retry)
             // Where the host draft is now: the next save starts from it, after reading its text (a draft
             // another device changed since is left alone and reported the same way). Nil: the host
             // draft is unknown here; the next appear's conversation read brings it.

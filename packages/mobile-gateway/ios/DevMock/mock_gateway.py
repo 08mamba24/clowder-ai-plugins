@@ -41,6 +41,10 @@ Dev-only behaviour, to reach every state of the app from the simulator:
 Dev-only endpoints (no device key; for the UI test and for poking by hand):
 - GET /dev/requests[?since=<seq>]: every request the app made, in order
   ({"requests": [{"seq", "method", "path", "body"}]}).
+- POST /dev/memory-receipts {"conversationId"?}: a reply that wrote memory (a written and a failed receipt of its
+  turn) and a receipt with no reply to sit under; answers their ids. GET /v1/memory/matters/<id>/write-receipt reads them.
+- POST /dev/choices {"conversationId"?}: choices a cat asks (alone, a pair answered together, a whisper, a card grid,
+  one bound to a runtime decision); answers their message ids. PATCH …/messages/<id>/block-state saves an answer.
 - POST /dev/draft {"conversationId", "text"}: changes the host draft as the desktop
   would (bumps the revision), so the phone's next save gets 409 draft_changed.
 - POST /dev/process-fail {"messageId"}: the next process detail fetch of that
@@ -983,6 +987,50 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
         for msg in (reply, written, failed, alone):
             self.add_message(msg)
         return {"reply": reply["id"], "written": written["id"], "failed": failed["id"], "alone": alone["id"]}
+
+    def seed_choices(self, cid="thread_demo_main"):
+        """Choices a cat asks, as the gateway passes the host's interactive blocks: one alone (with a custom answer), two
+        side by side (answered together), a whisper, a card grid with a draw, and one bound to a runtime decision."""
+        now = now_ms()
+        alone = message(cid, "msg_demo_choice_alone_%d" % now, author(XIANXIAN), "示例：午饭吃什么？", now - 5_000, blocks=[{
+            "kind": "interactive", "id": "choice_lunch", "interactiveType": "select", "title": "示例：午饭",
+            "options": [{"id": "noodle", "label": "示例：面"}, {"id": "rice", "label": "示例：饭", "description": "示例：多加一份菜"},
+                        {"id": "other", "label": "示例：别的", "customInput": True, "customInputPlaceholder": "示例：想吃什么"}]}])
+        pair = message(cid, "msg_demo_choice_pair_%d" % now, author(XIANXIAN), "示例：这两件一起定。", now - 4_000, blocks=[
+            {"kind": "interactive", "id": "choice_tools", "interactiveType": "multi-select", "title": "示例：用哪些工具",
+             "maxSelect": 2, "options": [{"id": "pen", "label": "示例：笔", "emoji": "✏️"}, {"id": "ruler", "label": "示例：尺"},
+                                         {"id": "glue", "label": "示例：胶水"}]},
+            {"kind": "interactive", "id": "choice_ship", "interactiveType": "confirm", "title": "示例：今天上线？",
+             "options": [{"id": "__confirm__", "label": "示例：上线"}, {"id": "__cancel__", "label": "示例：再等等"}]}])
+        whisper = message(cid, "msg_demo_choice_whisper_%d" % now, author(XIANXIAN), "示例：悄悄问一句", now - 3_000, blocks=[{
+            "kind": "interactive", "id": "choice_secret", "interactiveType": "select",
+            "options": [{"id": "yes", "label": "示例：好"}, {"id": "no", "label": "示例：不好"}]}])
+        whisper["whisperTo"] = ["opus55"]
+        grid = message(cid, "msg_demo_choice_grid_%d" % now, author(XIANXIAN), "示例：抽一张今天的任务卡", now - 2_000, blocks=[{
+            "kind": "interactive", "id": "choice_cards", "interactiveType": "card-grid", "allowRandom": True,
+            "options": [{"id": "read", "label": "示例：读一篇", "emoji": "📖", "group": "示例：轻松"},
+                        {"id": "walk", "label": "示例：散步", "emoji": "🚶", "group": "示例：轻松"},
+                        {"id": "fix", "label": "示例：修一个小毛病", "emoji": "🔧", "group": "示例：认真"},
+                        {"id": "draw", "label": "示例：画一张图", "emoji": "🎨", "group": "示例：认真"}]}])
+        runtime = message(cid, "msg_demo_choice_runtime_%d" % now, author(XIANXIAN), "示例：这一步要你定", now - 1_000, blocks=[{
+            "kind": "interactive", "id": "choice_runtime", "interactiveType": "select", "runtimeDecision": True,
+            "options": [{"id": "keep", "label": "示例：保留"}, {"id": "drop", "label": "示例：去掉"}]}])
+        for msg in (alone, pair, whisper, grid, runtime):
+            self.add_message(msg)
+        return {"alone": alone["id"], "pair": pair["id"], "whisper": whisper["id"], "grid": grid["id"], "runtime": runtime["id"]}
+
+    def save_choice(self, cid, mid, body):
+        """PATCH …/block-state: the host's answered state on the choice, as the web's patchBlockState leaves it."""
+        block_id, selected = body.get("blockId"), body.get("selectedIds")
+        if not isinstance(block_id, str) or not block_id or not isinstance(selected, list) or not selected:
+            return 400, {"code": "bad_request", "message": "blockId and selectedIds are required"}
+        with self.lock:
+            msg = next((m for m in self.messages.get(cid, []) if m["id"] == mid), None)
+            block = next((b for b in (msg or {}).get("blocks", []) if b.get("kind") == "interactive" and b.get("id") == block_id), None)
+            if block is None:
+                return 404, {"code": "not_found", "message": "Block not found"}
+            block["disabled"], block["selectedIds"] = True, list(selected)
+        return 200, {"ok": True}
 
     def seed_long_thread(self, cid="thread_demo_long", count=250):
         with self.lock:
@@ -2512,6 +2560,8 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["dev", "memory-receipts"]:
             # A reply with its turn's memory receipts (one written, one failed) and a receipt with no reply to sit under.
             return self.send_json(200, STATE.seed_memory_receipts(body.get("conversationId") or "thread_demo_main"))
+        if parts == ["dev", "choices"]:
+            return self.send_json(200, STATE.seed_choices(body.get("conversationId") or "thread_demo_main"))
         if parts == ["dev", "long-thread"]:
             convo = STATE.seed_long_thread(body.get("conversationId") or "thread_demo_long", int(body.get("count") or 250))
             return self.send_json(200, {"conversation": convo})
@@ -2871,6 +2921,9 @@ class Handler(BaseHTTPRequestHandler):
         STATE.log_request("PATCH", path, body)
         if not self.authorized():
             return
+        if len(parts) == 6 and parts[:2] == ["v1", "conversations"] and parts[3] == "messages" and parts[5] == "block-state":
+            status, answer = STATE.save_choice(parts[2], parts[4], body)
+            return self.send_json(status, answer) if status == 200 else self.error(status, answer["code"], answer["message"])
         if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "home":
             cid = parts[2]
             with STATE.lock:

@@ -238,7 +238,43 @@ export type MessageBlock =
   | WorkBlock
   | { readonly kind: 'images'; readonly title?: string; readonly items: readonly ImageItem[] }
   | { readonly kind: 'files'; readonly items: readonly FileItem[] }
+  | InteractiveBlock
   | { readonly kind: 'unsupported'; readonly title: string };
+
+/**
+ * A choice the cat asks the owner (host `RichInteractiveBlock`), passed through as the host validates it. The phone answers
+ * it as the web does: the selection goes to the asking cat as a message, then the block's answered state is saved.
+ */
+export interface InteractiveBlock {
+  readonly kind: 'interactive';
+  readonly id: string;
+  readonly interactiveType: 'select' | 'multi-select' | 'card-grid' | 'confirm';
+  readonly title?: string;
+  readonly description?: string;
+  readonly options: readonly InteractiveOption[];
+  readonly maxSelect?: number;
+  readonly allowRandom?: boolean;
+  readonly messageTemplate?: string;
+  readonly disabled?: boolean;
+  readonly selectedIds?: readonly string[];
+  readonly autoGroup?: boolean;
+  readonly groupId?: string;
+  /** Answered through a runtime conversation decision on the desktop, not by a chat message: read-only here. */
+  readonly runtimeDecision?: boolean;
+}
+
+export interface InteractiveOption {
+  readonly id: string;
+  readonly label: string;
+  readonly emoji?: string;
+  readonly icon?: string;
+  readonly description?: string;
+  readonly group?: string;
+  readonly customInput?: boolean;
+  readonly customInputPlaceholder?: string;
+  /** A direct host action instead of a chat message; the web does not submit these from the chat. */
+  readonly action?: { readonly type: string; readonly endpoint?: string };
+}
 
 export type WorksFilter = 'recent' | 'placed' | 'html' | 'image' | 'video' | 'document';
 
@@ -371,6 +407,8 @@ export interface Message {
   readonly process: MessageProcess | null;
   /** The turn a cat reply answers, for folding that turn's memory receipts under it (see reply-turn.ts). */
   readonly replyTurn?: ReplyTurn;
+  /** Who a whisper was sent to; absent for ordinary messages. An answer to a choice in a whisper stays a whisper. */
+  readonly whisperTo?: readonly string[];
 }
 
 export interface ReplyTurn {

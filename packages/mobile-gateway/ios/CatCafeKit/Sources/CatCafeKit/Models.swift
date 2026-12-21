@@ -836,6 +836,8 @@ public enum MessageBlock: Codable, Hashable, Sendable {
     case images(Images)
     /// Generic files attached to a message.
     case files(Files)
+    /// A choice the cat asks (see `Choices`).
+    case choice(Choice)
     case unsupported(title: String?)
 
     public struct Work: Codable, Hashable, Sendable {
@@ -1016,6 +1018,8 @@ public enum MessageBlock: Codable, Hashable, Sendable {
             self = .images(images)
         } else if kind == "files", let files = try? Files(from: decoder), !files.items.isEmpty {
             self = .files(files)
+        } else if kind == "interactive", let choice = try? Choice(from: decoder), !choice.options.isEmpty {
+            self = .choice(choice)
         } else {
             self = .unsupported(title: try? c.decodeIfPresent(String.self, forKey: .title))
         }
@@ -1036,6 +1040,9 @@ public enum MessageBlock: Codable, Hashable, Sendable {
         case .files(let files):
             try c.encode("files", forKey: .kind)
             try files.encode(to: encoder)
+        case .choice(let choice):
+            try c.encode("interactive", forKey: .kind)
+            try choice.encode(to: encoder)
         case .unsupported(let title):
             try c.encode("unsupported", forKey: .kind)
             try c.encodeIfPresent(title, forKey: .title)
@@ -1072,10 +1079,12 @@ public struct Message: Codable, Hashable, Sendable, Identifiable {
     /// Cat replies only: the turn the reply answers, for folding that turn's memory receipts under it.
     /// `nil` for a reply that answers no turn of its own, and on older gateways.
     public var replyTurn: ReplyTurn?
+    /// A whisper's recipients (`nil` for ordinary messages): an answer to a choice in a whisper stays a whisper.
+    public var whisperTo: [String]?
 
     public init(id: String, clientId: String? = nil, conversationId: String, author: Author, text: String,
                 at: EpochMs, quote: Quote? = nil, blocks: [MessageBlock] = [], earlier: [EarlierPart] = [],
-                bubbles: [String] = [], process: ProcessSummary? = nil, replyTurn: ReplyTurn? = nil) {
+                bubbles: [String] = [], process: ProcessSummary? = nil, replyTurn: ReplyTurn? = nil, whisperTo: [String]? = nil) {
         self.id = id
         self.clientId = clientId
         self.conversationId = conversationId
@@ -1088,9 +1097,12 @@ public struct Message: Codable, Hashable, Sendable, Identifiable {
         self.bubbles = bubbles
         self.process = process
         self.replyTurn = replyTurn
+        self.whisperTo = whisperTo
     }
 
-    enum CodingKeys: String, CodingKey { case id, clientId, conversationId, author, text, at, quote, blocks, earlier, bubbles, process, bodyPositions, replyTurn }
+    enum CodingKeys: String, CodingKey {
+        case id, clientId, conversationId, author, text, at, quote, blocks, earlier, bubbles, process, bodyPositions, replyTurn, whisperTo
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -1107,6 +1119,8 @@ public struct Message: Codable, Hashable, Sendable, Identifiable {
         bubbles = try c.decodeIfPresent([String].self, forKey: .bubbles) ?? []
         process = try c.decodeIfPresent(ProcessSummary.self, forKey: .process)
         replyTurn = try? c.decodeIfPresent(ReplyTurn.self, forKey: .replyTurn)
+        let whispered: [String]? = (try? c.decodeIfPresent([String].self, forKey: .whisperTo)) ?? nil
+        whisperTo = whispered?.isEmpty == false ? whispered : nil
     }
 }
 
@@ -1238,6 +1252,8 @@ public struct SendMessageRequest: Codable, Hashable, Sendable {
     public var files: [OutgoingFile]? = nil
     /// Message excerpt quoted by the owner (host v1 `contextAttachments` quote). Left out when none.
     public var quote: OutgoingQuote? = nil
+    /// Sends the words as a whisper to these cats (an answer to a choice asked in a whisper). Left out otherwise.
+    public var whisperTo: [String]? = nil
 }
 
 /// A picture the owner sends: JPEG or PNG bytes (base64 on the wire, as `Data` encodes).

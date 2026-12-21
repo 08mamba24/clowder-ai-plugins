@@ -432,15 +432,7 @@ struct MessageContent: View {
             let authorCat: CatRef? = message.author.catId.map {
                 CatRef(id: $0, name: message.author.name ?? $0, model: message.author.model, avatarUrl: "/v1/avatars/\($0)")
             }
-            ForEach(Array(message.blocks.enumerated()), id: \.offset) { _, block in
-                BlockView(
-                    block: block,
-                    conversationId: message.conversationId,
-                    sourceMessageId: message.id,
-                    authorCat: authorCat,
-                    onLink: onLink
-                )
-            }
+            MessageBlocksView(message: message, authorCat: authorCat, onLink: onLink)
         }
     }
 }
@@ -545,6 +537,7 @@ struct OtherCatFold: View {
         case .work(let work): work.title
         case .images(let images): images.title ?? String(localized: "图片")
         case .files(let files): files.items.first?.name ?? String(localized: "文件")
+        case .choice(let choice): choice.title ?? String(localized: "选择")
         case .unsupported(let title): title ?? ""
         }
     }
@@ -583,6 +576,9 @@ struct BlockView: View {
             ImagesBlockView(images: images)
         case .files(let files):
             FileBlockView(files: files, conversationId: conversationId, sourceMessageId: sourceMessageId)
+        case .choice(let choice):
+            // Drawn with its message by MessageBlocksView, which answers it; a lone block has no message to answer.
+            UnsupportedLine(title: choice.title ?? String(localized: "选择"))
         case .unsupported(let title):
             UnsupportedLine(title: title)
         }

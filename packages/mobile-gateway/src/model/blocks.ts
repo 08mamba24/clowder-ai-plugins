@@ -1,6 +1,6 @@
 /**
  * Upstream rich blocks (`extra.rich.blocks`, the cat's `create_rich_block` output) → protocol
- * `blocks`. Version 1 passes cards through, and shows galleries and work cards as pictures where the
+ * `blocks`. Cards and valid choices (interactive.ts) pass through; galleries and work cards show as pictures where the
  * gateway can serve them (images.ts); every other kind becomes a one-line placeholder.
  *
  * Upstream cards have `title`, `bodyMarkdown`, `tone`, `fields`, `actions` (label + action id) and `meta`
@@ -11,6 +11,7 @@
  */
 
 import { galleryImages, workBlock } from './images.js';
+import { answeredByRuntimeDecision, interactiveBlock } from './interactive.js';
 import { extractProposalId, type ProposalResolutionLookup } from './proposals.js';
 import type { CardLink, MessageBlock } from './protocol.js';
 
@@ -49,7 +50,7 @@ function cardLinks(value: unknown): CardLink[] {
   return out;
 }
 
-export function mapBlock(raw: unknown, resolutions?: ProposalResolutionLookup): MessageBlock | null {
+export function mapBlock(raw: unknown, resolutions?: ProposalResolutionLookup, runtimeDecision = false): MessageBlock | null {
   if (!raw || typeof raw !== 'object') return null;
   const b = raw as Record<string, unknown>;
   const kind = text(b.kind) ?? text(b.type);
@@ -91,6 +92,10 @@ export function mapBlock(raw: unknown, resolutions?: ProposalResolutionLookup): 
     const gallery = galleryImages(b);
     if (gallery) return gallery;
   }
+  if (kind === 'interactive') {
+    const choice = interactiveBlock(b, runtimeDecision);
+    if (choice) return choice;
+  }
   const title = text(b.title) ?? text(b.fileName) ?? text(b.filePath) ?? PLACEHOLDER_TITLE[kind] ?? '附件';
   return { kind: 'unsupported', title };
 }
@@ -102,5 +107,6 @@ export function blocksOf(
 ): MessageBlock[] {
   const rich = extra?.rich as { blocks?: unknown } | undefined;
   if (!rich || !Array.isArray(rich.blocks)) return [];
-  return rich.blocks.map((block) => mapBlock(block, resolutions)).filter((b): b is MessageBlock => b !== null);
+  const runtimeDecision = answeredByRuntimeDecision(extra);
+  return rich.blocks.map((block) => mapBlock(block, resolutions, runtimeDecision)).filter((b): b is MessageBlock => b !== null);
 }
