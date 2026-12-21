@@ -147,7 +147,7 @@ test('gateway end to end against a fake Cat Café', async (t) => {
   await t.test('live: home rows always get messages, others only when open; delta then the final message', async () => {
     await until(async () => (await upstream.roomSize(`thread:${LEARN}`)) > 0 && (await upstream.roomSize(`thread:${PLAIN}`)) > 0);
     const sse = events(port, key);
-    await new Promise((r) => setTimeout(r, 50));
+    await sse.opened;
     // Nobody has PLAIN open: its new reply is not pushed as a message.
     upstream.state.messages.get(PLAIN)!.push(msg(PLAIN, 'opus55', Date.now(), { content: '示例：后台的回话' }));
     upstream.io.to(`thread:${PLAIN}`).emit('agent_message', { type: 'done', catId: 'opus55', threadId: PLAIN, isFinal: true });
@@ -257,7 +257,7 @@ test('gateway end to end against a fake Cat Café', async (t) => {
 
   await t.test('an API restart re-sessions, rejoins the home-row rooms and tells phones to reset', async () => {
     const sse = events(port, key);
-    await new Promise((r) => setTimeout(r, 50));
+    await sse.opened;
     upstream.restart();
     await sse.waitFor((e) => e.event === 'reset', 10_000);
     await until(async () => (await upstream.roomSize(`thread:${OLD_LEAD}`)) > 0, 10_000);
