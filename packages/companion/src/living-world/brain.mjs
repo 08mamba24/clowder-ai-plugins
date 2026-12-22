@@ -1032,7 +1032,7 @@ function approach(P) { Object.assign(P, { phase: 'stand', again: false, touched:
 // into the crouch. startDash(x, out): so that he is at x when he leaves it: 'pounce' = springing out of the gather, 'stand' =
 // braking (or, with less room than SKID_ROOM heights, down into his crouch out of the gather). Before every half stride it is
 // planned afresh to where the toy is going (runTo), at the speed he has, so he follows one that rolls. Lengths in heights:
-const RUN_V = 2.4, RUN_LIFT = 0.045;   // the speed he sets out at, off his hind paws (heights/s); how high at the top of a full reach
+const RUN_V = 3.2, RUN_LIFT = 0.055;   // the speed he sets out at, off his hind paws (heights/s); how high at the top of a half stride one height long
 const SKID_ROOM = 2.1, SKID_MS = 30;   // SKID_MS: a drawing of the brake once he has come to a stand
 const PULL_UP = 1.5, STRIDE_LEAST = 0.4;   // the way he pulls up in with nothing to stop for; the least share of its speed a half stride covers
 const SPRING_KEEPS = 0.5;   // he springs out of the run only if the spring carries on this share of his speed; else he brakes
@@ -1067,7 +1067,7 @@ function nextHalf() {
   const v1 = then ? (h.v + then.v) / 2 * p.f : h.v * p.f;
   R.steps = halfSteps(S.size / V.k, C.run.halves[R.half], { len: h.len, ms: h.ms, v0: Math.max(0.2, R.v), v1: Math.max(0.2, v1) }, first && R.from < C.run.lead.from ? R.from : 0);
   if (first) R.steps.unshift(...leadSteps(R.from));
-  Object.assign(R, { k: 0, v: v1, last: p.n === 1, at: R.at + 1 });
+  Object.assign(R, { k: 0, lift: Math.min(1.2, h.len), v: v1, last: p.n === 1, at: R.at + 1 });
   R.log.halves.push({ half: R.half, len: h.len, ms: h.ms });
 }
 function runBeat() {
@@ -1090,7 +1090,7 @@ function runBeat() {
 function updateRun() {
   const R = cat.run, q = R.steps[R.k], f = clamp(cat.acc / frameMs(), 0, 1), was = R.k && R.steps[R.k - 1].air;
   cat.fx = R.x + R.dir * q.go * S.size * f;
-  if (q.air) cat.fy -= RUN_LIFT * S.size * Math.sin(Math.PI * (was + (q.air - was) * f)) * (R.half ? 1 : 0.5);
+  if (q.air) cat.fy -= RUN_LIFT * R.lift * S.size * Math.sin(Math.PI * (was + (q.air - was) * f)) * (R.half ? 1 : 0.5);
 }
 // ---- the pounce's pace. Drawn evenly it hung 0.45 s over the floor for a hop a seventh of his height, about twice what a
 // fall that low takes, and that float is half of what read as ceremony: the wind-up at WINDUP_X, in the air POUNCE_AIR_X,
@@ -1846,15 +1846,15 @@ function standDecide(P, hub, from) {
     P.turns = (P.turns || 0) + 1; return play('ws-turn');
   }
   if (D < 0.2 * S.size && (P.turns || 0) < 4) { if (!can('ws-turn')) return; again(); P.turns = (P.turns || 0) + 1; return play('ws-turn'); }   // behind him: face it
+  if (from === 'run' && toy && P.spring && can('ball-pounce')) {   // straight out of the run, when it will be within reach as his paws come down, wherever it ends up
+    const x = aimNow(P), late = P.mode === 'plane' && plane.phase === 'fly' ? planeLowIn() - plantMs() : 0;
+    const onward = x == null ? 0 : ((x - cat.fx) * cat.facing - off) / S.size / pounceTime(entryOf('ball-pounce'), c.plant) * 1000;
+    if (x != null && late < 60 && onward >= SPRING_KEEPS * cat.run.v) { P.phase = 'pounce'; P.air = P.mode === 'plane' && plane.phase === 'fly'; return startPounce(x, P.mode === 'plane' ? PLANE_REACH : 1); }
+  }
   if (T > maxT && toy && (P.dashes || 0) < 5 && planeSoon(P, T)) {   // beyond one spring: at a run
     if (!can('run')) return;
     again(); P.dashes = (P.dashes || 0) + 1; P.short = 0;
     return startDash(runTo(P)[0], P.spring ? 'pounce' : 'stand');
-  }
-  if (from === 'run' && toy && P.spring && can('ball-pounce')) {   // straight out of the run
-    const x = aimNow(P), late = P.mode === 'plane' && plane.phase === 'fly' ? planeLowIn() - plantMs() : 0;
-    const onward = x == null ? 0 : ((x - cat.fx) * cat.facing - off) / S.size / pounceTime(entryOf('ball-pounce'), c.plant) * 1000;
-    if (x != null && late < 60 && onward >= SPRING_KEEPS * cat.run.v) { P.phase = 'pounce'; P.air = P.mode === 'plane' && plane.phase === 'fly'; return startPounce(x, P.mode === 'plane' ? PLANE_REACH : 1); }
   }
   if (!can('ws-to-crouch') || (from === 'run' && cat.run.out !== 'down')) return;   // at speed: he brakes first
   again(); P.phase = 'crouch'; P.downAt = S.simT; return play('ws-to-crouch');

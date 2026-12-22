@@ -14,7 +14,7 @@ export const CLIPS = {
   // idx 0-14 his stride from the fore paws' landing (gait.mjs, halves; go: how far the planted paws' tips move back to the next
   // drawing, measured), then the lead: how he sets out from a stand, sinking (ws-to-crouch) till his hind paws push
   run: { cut: [...[4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 0, 1, 2, 3].map(i => ['gallop', i]), ...[3, 5, 7, 9, 11].map(i => ['ws-to-crouch', i])], fps: 16, speed: 1, kind: 'transition', frm: 'ST', to: 'ST',
-    halves: [{ stance: [0, 5], air: [5, 8], go: [21, 15, 29, 45, 45], deep: [5] }, { stance: [8, 13], air: [13, 15], go: [25, 41, 39, 51, 40], deep: [14, 13] }], lead: { from: 15, ms: 24, go: [4, 8, 14, 20, -16] } },
+    halves: [{ stance: [0, 5], air: [5, 8], go: [21, 15, 29, 45, 45], deep: [0, 1, 5, 6] }, { stance: [8, 13], air: [13, 15], go: [25, 41, 39, 51, 40], deep: [14, 13, 12] }], lead: { from: 15, ms: 24, go: [4, 8, 14, 20, -16] } },
   launch: { cut: [3, 4, 5, 6, 7].map(i => ['ball-pounce', i]), fps: 16, speed: 2.6, kind: 'transition', frm: 'CROUCH', to: 'ST' },
   brake: { cut: [['gallop', 4], ['gallop', 5], ...[0, 1, 2, 3, 4, 5, 7, 8, 9, 10].map(i => ['skid', i])], fps: 16, speed: 2, kind: 'transition', frm: 'ST', to: 'CROUCH', slide: 8 },
 };

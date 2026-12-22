@@ -27,7 +27,7 @@ function beats(ticks) {
   const out = []; let cur = null, was = null;
   for (const q of ticks) {
     const moving = q.clip === 'run' || q.clip === 'ball-pounce';
-    if (!moving) { if (q.clip === 'brake' && cur) cur.brakes = true; cur = null; }
+    if (!moving) cur = null;
     else if (!cur || q.clip !== cur.clip || q.i < was.i) out.push(cur = { clip: q.clip, len: 0, ms: 0, after: cur });
     if (cur && was) { cur.len += Math.abs(q.x - was.x) / q.size; cur.ms += TICK; }
     was = q;
@@ -36,7 +36,7 @@ function beats(ticks) {
 }
 const chases = SIZES.flatMap(stand => SEEDS.map(seed => ({ name: `size ${stand}, seed ${seed}`, ticks: chase(seed, stand) }))).map(c => ({ ...c, beats: beats(c.ticks) }));
 /** runs of strides with nothing in between */
-const runs = chases.flatMap(c => c.beats.reduce((all, b) => { if (b.clip !== 'run') return all; if (b.after && b.after.clip === 'run') all.at(-1).strides.push(b); else all.push({ name: c.name, strides: [b] }); all.at(-1).brakes = !!b.brakes; return all; }, []));
+const runs = chases.flatMap(c => c.beats.reduce((all, b) => { if (b.clip !== 'run') return all; if (b.after && b.after.clip === 'run') all.at(-1).strides.push(b); else all.push({ name: c.name, strides: [b] }); return all; }, []));
 const alike = (a, b) => a.clip === b.clip && Math.abs(Math.log(a.len / b.len)) < 0.05 && Math.abs(a.ms - b.ms) <= TICK;
 
 test('no three strides or springs in a row are alike', () => {
@@ -44,12 +44,13 @@ test('no three strides or springs in a row are alike', () => {
   assert.deepEqual(same.slice(0, 6), [], `${same.length} times`);
 });
 
-test('a run bursts away, opens up, and gathers or brakes: a short stride at each end, the long ones in between', () => {
-  const long = runs.filter(r => r.strides.length >= 4), flat = [];
-  assert.ok(long.length >= 30, `enough long runs to tell (${long.length})`);
-  for (const { name, strides, brakes } of long) {
-    const len = strides.map(s => s.len), top = Math.max(...len);
-    if (len[0] > 0.8 * top || (!brakes && len.at(-1) > 0.8 * top)) flat.push(`${name}: ${len.map(l => l.toFixed(2)).join(' ')}`);
+test('a run bursts away, opens up, and gathers or brakes: its longest stride is far longer than its shortest, and takes longer', () => {
+  // whole strides only: the first piece of a run (sinking and the first push) and the last (up to the spring or the brake) are short by nature
+  const long = runs.map(({ name, strides }) => ({ name, all: strides, whole: strides.slice(1, -1) })).filter(r => r.whole.length >= 3), flat = [];
+  assert.ok(long.length >= 20, `enough long runs to tell (${long.length})`);
+  for (const { name, whole } of long) {
+    const len = whole.map(s => s.len), ms = whole.map(s => s.ms), top = Math.max(...len);
+    if (Math.min(...len) > 0.7 * top || len[0] > 0.8 * top || Math.max(...ms) - Math.min(...ms) < 2 * TICK) flat.push(`${name}: ${whole.map(s => `${s.len.toFixed(2)}/${s.ms}`).join(' ')}`);
   }
   assert.deepEqual(flat.slice(0, 6), [], `${flat.length} of ${long.length}`);
 });

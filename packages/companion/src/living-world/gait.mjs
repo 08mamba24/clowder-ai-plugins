@@ -1,19 +1,21 @@
 // How he runs (F336, 12-21; Landy 11-17 of 小牛马's chase and again of ours: 「真的猫会比如有十米全是一个姿势……跳吗」). A stretch
 // of road is never one pose at one speed: he bursts away with short strides, opens up as he gains speed, and gathers himself
 // before he springs or brakes. A cat goes faster by covering more ground a stride, at nearly the same beat (cats on a
-// treadmill, 1977: doi 10.1016/S0091-6773(77)92279-9), so the beat stays about even and the length follows the speed.
+// treadmill, 1977: doi 10.1016/S0091-6773(77)92279-9), so the length does most of the work here too. The beat is let vary
+// more than theirs: kept even, the strides still read as one after another the same (two blind viewings, 12-21), so he
+// scrabbles away on quick little steps, his back level, and hangs longer in the long ones, bent and stretched all the way.
 //
 // Counted in half strides: 0 = the fore paws land and he gathers over them, 1 = the hind paws land, push, and he reaches
 // out. Pure functions: lengths in his heights, speeds in heights a second, times in ms. The clip says which drawings make up
 // each half (weave-joins.mjs): halves[h] = { stance: [from, to), air: [from, to), go: the canvas px his planted paws pass
 // under him to the next drawing, deep: the drawings furthest out or furthest in, furthest first }.
 export const GAIT = {
-  top: 7.4, topSpread: 0.1,     // his fastest, and how much it differs from run to run
-  burst: 1.9, ease: 1.5,        // speed gained a half stride setting out, and given up coming in
-  end: { pounce: 5, skid: 5.6, down: 1.6 },   // the speed he springs at, brakes from, and sinks into his crouch at
-  beat: [172, 132],             // ms a half stride takes at a crawl and flat out
+  top: 8, topSpread: 0.08,      // his fastest, and how much it differs from run to run
+  burst: 1.5, ease: 1.6,        // speed gained a half stride setting out, and given up coming in
+  end: { pounce: 4.6, skid: 5.6, down: 2.6 },   // the speed he springs at, brakes from, and sinks into his crouch at
+  beat: [100, 152],             // ms a half stride takes setting out and flat out
   pulse: 0.17, pulseStep: 1.05, // on a long run he surges and eases: how much, and how far along that wave a half stride is
-  open: [0.42, 0.92],           // a half stride's length with the shortest and the fullest drawings
+  open: [0.4, 1.1],             // a half stride's length with the shortest and the fullest drawings
   stretch: 1.25,                // a planned half stride is lengthened at most this much to come out right
   brake: 300,                   // ms his paws skid for
 };
