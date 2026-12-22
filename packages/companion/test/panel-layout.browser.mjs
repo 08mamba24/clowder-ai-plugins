@@ -1099,8 +1099,9 @@ test('durable letter journey retries one identity, waits for a complete reply, t
       const rect = row.getBoundingClientRect();
       return { id: row.dataset.messageId, offset: rect.top - viewport.top };
     });
-    await page.locator('#chat-transcript').hover();
-    await page.mouse.wheel(0, -200_000);
+    // Scrolling to the top above is what asks for older history (the transcript's scroll listener); measure the anchor
+    // once those rows land. A wheel here used to race that read: with a slow page the rows and the restored position
+    // were already in when the wheel came, and the wheel then really did scroll the reader to the new top.
     await page.waitForFunction(() => window.__getConversationReads()
       .filter(read => read.before === 'history.before-01').length === 1);
     await page.waitForFunction(() => document.querySelector('[data-message-id="history-00a"]'));
