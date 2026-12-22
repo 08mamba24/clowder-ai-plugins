@@ -360,6 +360,7 @@
                 "runMarker": { "prefix": "--gemini_dir=", "path": ".gemini" },
                 "orphanCredentialDirectory": ".gemini/config/cat-cafe-credentials"
               },
+              "messageImages": true,
               "effectGuard": true,
               "skillMount": "gemini",
               "approvalBridge": { "providerId": "agy-native", "method": "PreToolUse", "titlePrefix": "AGY 请求执行" },
@@ -390,6 +391,7 @@
                 "runMarker": { "prefix": "--gemini_dir=", "path": ".gemini" },
                 "orphanCredentialDirectory": ".gemini/config/cat-cafe-credentials"
               },
+              "messageImages": true,
               "effectGuard": true,
               "skillMount": "gemini",
               "recordPreparedInput": true

@@ -1,17 +1,19 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { readNdjson } from '../../acp-runtime-utils/src/ndjson.mjs';
 import { createWin32PrivateDirectory } from '../src/native-cli/native-file-security.ts';
 import { inspectAgyNativeProcess, runAgyNativeProcess } from '../src/native-process.mjs';
 
 const tokenRelativePath = join('.gemini', 'antigravity-cli', 'antigravity-oauth-token');
+const unifiedTokenRelativePath = join('.gemini', 'antigravity-cli', 'antigravity-oauth-token-unified');
 
-async function nativeFixture(t, { managed = false, readOnly = true } = {}) {
+async function nativeFixture(t, { managed = false, readOnly = true, tokenFile = tokenRelativePath, setup } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'agy-planned-helper-fixture-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   const hostHome = join(root, 'host-home');
@@ -33,7 +35,7 @@ async function nativeFixture(t, { managed = false, readOnly = true } = {}) {
     }
     await mkdir(dirname(historyFile), { recursive: true, mode: 0o700 });
     await Promise.all([
-      writeFile(join(credentialHome, tokenRelativePath), JSON.stringify({
+      writeFile(join(credentialHome, tokenFile), JSON.stringify({
         auth_method: 'consumer', token: { access_token: 'fixture-selected-account', expiry: '2100-01-01T00:00:00Z' },
       }), { mode: 0o600 }),
       writeFile(join(profileHome, tokenRelativePath), JSON.stringify({ token: { access_token: 'fixture-member-decoy' } }), { mode: 0o600 }),
@@ -50,7 +52,7 @@ async function nativeFixture(t, { managed = false, readOnly = true } = {}) {
     const gemini = args.find(arg => arg.startsWith('--gemini_dir=')).slice('--gemini_dir='.length);
     const appDataDir = args.find(arg => arg.startsWith('--app_data_dir=')).slice('--app_data_dir='.length);
     const appData = resolve(gemini, appDataDir);
-    const token = 'antigravity-oauth-token';
+    const token = ${JSON.stringify(basename(tokenFile))};
     const homeToken = join(process.env.HOME, '.gemini', 'antigravity-cli', token);
     const viewToken = join(appData, token);
     const selected = existsSync(homeToken) ? homeToken : viewToken;
@@ -58,6 +60,7 @@ async function nativeFixture(t, { managed = false, readOnly = true } = {}) {
     writeFileSync(join(dirname(gemini), 'native-proof.json'), JSON.stringify({
       home: process.env.HOME, userProfile: process.env.USERPROFILE, geminiHome: process.env.GEMINI_HOME,
       sshTty: process.env.SSH_TTY, gemini, appDataDir, viewToken,
+      addDirs: args.flatMap((arg, index) => (args[index - 1] === "--add-dir" ? [arg] : [])),
       selectedAccount: existsSync(selected) && JSON.parse(readFileSync(selected, 'utf8')).token.access_token === 'fixture-selected-account',
       history: existsSync(history) ? readFileSync(history, 'utf8') : undefined,
     }));
@@ -65,15 +68,18 @@ async function nativeFixture(t, { managed = false, readOnly = true } = {}) {
     console.log(JSON.stringify({ event: "init", conversation_id: conversation, init }));
     let input = "";
     for await (const chunk of process.stdin) input += chunk;
-    if (JSON.parse(input).message.content[0].text !== "fixture request") process.exitCode = 1;
+    const text = JSON.parse(input).message.content[0].text;
+    writeFileSync(join(dirname(gemini), 'native-input.txt'), text);
+    if (!text.startsWith("fixture request")) process.exitCode = 1;
     else console.log(JSON.stringify({
       event: "result", result: { conversation_id: conversation, status: "SUCCESS", response: "fixture response" },
     }));
   `);
+  await setup?.({ root, profileHome, credentialHome });
 
   const helper = fileURLToPath(new URL('../src/native-helper.mjs', import.meta.url));
   let launches = 0;
-  async function launch(action, nativeSessionId, mcpConfiguration) {
+  async function launch(action, nativeSessionId, mcpConfiguration, extra = {}) {
     const runHome = join(profileHome, '.cat-cafe-native-runs', 'fixture-run-' + launches++);
     await mkdir(runHome, { recursive: true, mode: 0o700 });
     const inputFile = join(runHome, 'input.json');
@@ -85,6 +91,7 @@ async function nativeFixture(t, { managed = false, readOnly = true } = {}) {
       executionPreferences: { clientId: 'google', carrier: 'cli', nativeAuthentication: !managed },
       readOnly, nativeSessionId, mcpConfiguration,
       ...(credentialHome && { fileAccount: { directory: credentialHome } }),
+      ...extra,
     }), { mode: 0o600 });
     const child = spawn(process.execPath, [helper, action], {
       cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
@@ -113,7 +120,7 @@ async function nativeFixture(t, { managed = false, readOnly = true } = {}) {
     };
   }
 
-  return { launch, profileHome, credentialHome, historyFile };
+  return { launch, root, profileHome, credentialHome, historyFile };
 }
 
 test('signed CLI helper stages real native files, binds frozen input and resumes the same conversation', {
@@ -197,5 +204,66 @@ test('signed CLI helper preserves plugin MCP aliases and managed priority in eit
       plugin__docs: workspace,
     });
     assert.ok(Object.keys(config.mcpServers).filter((name) => name.startsWith('p_')).every((name) => name.length <= 17));
+  }
+});
+
+test('signed CLI helper accepts the unified token file of a managed account', { timeout: 20_000 }, async (t) => {
+  const { launch, credentialHome } = await nativeFixture(t, {
+    managed: true, readOnly: false, tokenFile: unifiedTokenRelativePath,
+  });
+  const { child, runHome } = await launch('turn');
+  const frames = await Array.fromAsync(runAgyNativeProcess(child, {}, t.signal, () => {}));
+  assert.deepEqual(frames.at(-1), { kind: 'exit', code: 0 });
+  const proof = JSON.parse(await readFile(join(runHome, 'native-proof.json'), 'utf8'));
+  assert.equal(proof.selectedAccount, true);
+  const selected = await stat(join(credentialHome, unifiedTokenRelativePath), { bigint: true });
+  const view = await stat(proof.viewToken, { bigint: true });
+  assert.deepEqual([view.dev, view.ino], [selected.dev, selected.ino]);
+});
+
+test('signed CLI helper rejects a linked unified token instead of falling back to the legacy file', {
+  timeout: 20_000,
+}, async (t) => {
+  const { launch } = await nativeFixture(t, {
+    managed: true, readOnly: false,
+    setup: async ({ profileHome, credentialHome }) =>
+      symlink(join(profileHome, tokenRelativePath), join(credentialHome, unifiedTokenRelativePath)),
+  });
+  const { child } = await launch('turn');
+  const records = [];
+  for await (const record of readNdjson(child.stdout)) records.push(record);
+  assert.deepEqual(records, [{ event: 'launch_failed', code: 'native_launch_unavailable' }]);
+  assert.equal((await Array.fromAsync(child.exit))[0].code, 1);
+});
+
+test('signed CLI helper hands staged images to the native file reader', { timeout: 20_000 }, async (t) => {
+  const { launch, root } = await nativeFixture(t, {
+    managed: true, readOnly: false,
+    setup: async ({ root }) => {
+      await Promise.all(['stage-a', 'stage-b'].map((directory) => mkdir(join(root, directory), { mode: 0o700 })));
+      await Promise.all([
+        writeFile(join(root, 'stage-a', 'one.png'), 'fixture-png'),
+        writeFile(join(root, 'stage-b', 'two.jpg'), 'fixture-jpg'),
+        writeFile(join(root, 'stage-b', 'three.jpg'), 'fixture-jpg'),
+      ]);
+    },
+  });
+  const images = await Promise.all(
+    ['stage-a/one.png', 'stage-b/two.jpg', 'stage-b/three.jpg'].map((path) => realpath(join(root, path))),
+  );
+  const { child, runHome } = await launch('turn', undefined, undefined, { messageImagePaths: images });
+  const frames = await Array.fromAsync(runAgyNativeProcess(child, {}, t.signal, () => {}));
+  assert.deepEqual(frames.at(-1), { kind: 'exit', code: 0 });
+  const proof = JSON.parse(await readFile(join(runHome, 'native-proof.json'), 'utf8'));
+  assert.deepEqual(proof.addDirs.slice(-2), [dirname(images[0]), dirname(images[1])]);
+  const text = await readFile(join(runHome, 'native-input.txt'), 'utf8');
+  assert.ok(text.startsWith('fixture request\n\n[User attachments — read their contents before answering]\n'));
+  for (const path of images) assert.ok(text.includes(JSON.stringify(path)));
+  await symlink(images[0], join(root, 'linked.png'));
+  for (const messageImagePaths of [['relative.png'], [join(root, 'linked.png')]]) {
+    const rejected = await launch('turn', undefined, undefined, { messageImagePaths });
+    const records = [];
+    for await (const record of readNdjson(rejected.child.stdout)) records.push(record);
+    assert.deepEqual(records, [{ event: 'launch_failed', code: 'native_launch_unavailable' }]);
   }
 });

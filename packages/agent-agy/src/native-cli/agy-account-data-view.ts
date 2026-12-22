@@ -12,7 +12,12 @@ import {
 } from './native-file-security.ts';
 
 const SHARED_DIRECTORIES = ['brain', 'conversations', 'implicit'];
-const AGY_OAUTH_FILE = 'antigravity-oauth-token';
+/**
+ * `agy` 1.5.30 signs in to `antigravity-oauth-token-unified`; a login made by an older CLI keeps the
+ * legacy file. The CLI only reads the name it wrote, so the view links each file under its own name.
+ */
+export const AGY_OAUTH_FILES = ['antigravity-oauth-token-unified', 'antigravity-oauth-token'] as const;
+export type AgyOAuthFileName = (typeof AGY_OAUTH_FILES)[number];
 const SHARED_FILES = [
   'conversation_summaries.db',
   'conversation_summaries.db-wal',
@@ -32,6 +37,13 @@ function wrapWin32HardlinkError(error: unknown): Error {
     return new Error('agy_account_view_cross_volume_unsupported');
   }
   return error instanceof Error ? error : new Error(String(error));
+}
+
+/** Credential entries that exist, preferred first. A symlink still counts so its own checks fail closed. */
+export function agyOAuthFiles(credentialHome: string): AgyOAuthFileName[] {
+  return AGY_OAUTH_FILES.filter((fileName) =>
+    lstatSync(join(credentialHome, '.gemini', 'antigravity-cli', fileName), { throwIfNoEntry: false }),
+  );
 }
 
 function assertAgyCredentialHome(home: string): void {
@@ -190,18 +202,22 @@ export function prepareAgyAccountDataView(
     }
     link(target, join(view, name), isDir, { ...linkOpts, allowPromoteToCanonical: !isDir });
   }
-  const oauthTarget = join(account, '.gemini', 'antigravity-cli', AGY_OAUTH_FILE);
-  const oauthStat = lstatSync(oauthTarget, { throwIfNoEntry: false });
-  if (oauthStat) {
-    if (!oauthStat.isFile() || oauthStat.isSymbolicLink()) throw new Error('agy_shared_session_file_unsafe');
-    if (
-      oauthStat.nlink !== 1 &&
-      (process.platform !== 'win32' ||
-        !hasOnlyControlledWin32Hardlinks(oauthTarget, isControlledAgyOAuthAlias(account, AGY_OAUTH_FILE)))
-    ) {
-      throw new Error('agy_shared_session_file_unsafe');
+  // Before the first login every name is linked, so a login made through the view lands in the account.
+  const oauthFiles = agyOAuthFiles(account);
+  for (const fileName of oauthFiles.length ? oauthFiles : AGY_OAUTH_FILES) {
+    const oauthTarget = join(account, '.gemini', 'antigravity-cli', fileName);
+    const oauthStat = lstatSync(oauthTarget, { throwIfNoEntry: false });
+    if (oauthStat) {
+      if (!oauthStat.isFile() || oauthStat.isSymbolicLink()) throw new Error('agy_shared_session_file_unsafe');
+      if (
+        oauthStat.nlink !== 1 &&
+        (process.platform !== 'win32' ||
+          !hasOnlyControlledWin32Hardlinks(oauthTarget, isControlledAgyOAuthAlias(account, fileName)))
+      ) {
+        throw new Error('agy_shared_session_file_unsafe');
+      }
     }
+    link(oauthTarget, join(view, fileName), false, { ...linkOpts, allowPromoteToCanonical: false });
   }
-  link(oauthTarget, join(view, AGY_OAUTH_FILE), false, { ...linkOpts, allowPromoteToCanonical: false });
   return view;
 }

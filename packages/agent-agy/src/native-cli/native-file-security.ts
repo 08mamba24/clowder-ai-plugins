@@ -406,8 +406,8 @@ export function hasOnlyControlledWin32Hardlinks(
 
 /**
  * Controlled alias predicate for an AGY account's canonical OAuth token file on Windows:
- * every hardlink outside `agyOAuthFile(account)` MUST be `<profileHome>\.cat-cafe-account-views\<sha256(account)>\antigravity-oauth-token`
- * inside a non-symlink private view directory.
+ * every hardlink outside the credential file MUST be `<profileHome>\.cat-cafe-account-views\<sha256(account)>\antigravity-oauth-token[-unified]`
+ * inside a non-symlink private view directory, under the exact credential name it aliases.
  */
 export function isControlledAgyOAuthAlias(
   accountCanonicalHome: string,
