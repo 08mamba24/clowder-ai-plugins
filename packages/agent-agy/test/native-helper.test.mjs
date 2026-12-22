@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { chmod, mkdtemp, mkdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { test } from 'node:test';
@@ -79,9 +79,14 @@ async function nativeFixture(t, { managed = false, readOnly = true, tokenFile = 
 
   const helper = fileURLToPath(new URL('../src/native-helper.mjs', import.meta.url));
   let launches = 0;
-  async function launch(action, nativeSessionId, mcpConfiguration, extra = {}) {
+  /**
+   * `stage` lays files out inside the fresh run home before the helper input is written, as the Host does;
+   * `extra` may then be a function of that run home.
+   */
+  async function launch(action, nativeSessionId, mcpConfiguration, extra = {}, stage) {
     const runHome = join(profileHome, '.cat-cafe-native-runs', 'fixture-run-' + launches++);
     await mkdir(runHome, { recursive: true, mode: 0o700 });
+    await stage?.({ runHome });
     const inputFile = join(runHome, 'input.json');
     await writeFile(inputFile, JSON.stringify({
       args: [fixture], command: process.execPath, workspace, profileHome, runHome, hostHome,
@@ -91,7 +96,7 @@ async function nativeFixture(t, { managed = false, readOnly = true, tokenFile = 
       executionPreferences: { clientId: 'google', carrier: 'cli', nativeAuthentication: !managed },
       readOnly, nativeSessionId, mcpConfiguration,
       ...(credentialHome && { fileAccount: { directory: credentialHome } }),
-      ...extra,
+      ...(typeof extra === 'function' ? await extra({ runHome }) : extra),
     }), { mode: 0o600 });
     const child = spawn(process.execPath, [helper, action], {
       cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
@@ -240,32 +245,113 @@ test('signed CLI helper rejects a linked unified token instead of falling back t
   assert.equal(await refusedLaunch((await launch('turn')).child), 1);
 });
 
-test('signed CLI helper prefers a valid unified token and never falls back to the legacy file', {
-  timeout: 20_000,
-}, async (t) => {
-  const expired = JSON.stringify({
-    auth_method: 'consumer', token: { access_token: 'fixture-selected-account', expiry: '2000-01-01T00:00:00Z' },
-  });
+const unifiedName = basename(unifiedTokenRelativePath);
+const legacyName = basename(tokenRelativePath);
+const credential = (accessToken, expiry = '2100-01-01T00:00:00Z') =>
+  JSON.stringify({ auth_method: 'consumer', token: { access_token: accessToken, expiry } });
+
+/** The credential names the helper handed the CLI through the view. */
+async function viewCredentials(proof) {
+  return (await readdir(dirname(proof.viewToken))).filter((name) => name.startsWith('antigravity-oauth-token')).sort();
+}
+
+test('signed CLI helper hands the CLI one credential, the one the current CLI reads', { timeout: 20_000 }, async (t) => {
   const { launch, credentialHome } = await nativeFixture(t, {
     managed: true, readOnly: false, tokenFile: unifiedTokenRelativePath,
-    setup: async ({ credentialHome }) => writeFile(join(credentialHome, tokenRelativePath), expired, { mode: 0o600 }),
+    // A valid login of another account is still beside the unified one.
+    setup: async ({ credentialHome }) =>
+      writeFile(join(credentialHome, tokenRelativePath), credential('fixture-older-account'), { mode: 0o600 }),
   });
   const { child, runHome } = await launch('turn');
   const frames = await Array.fromAsync(runAgyNativeProcess(child, {}, t.signal, () => {}));
   assert.deepEqual(frames.at(-1), { kind: 'exit', code: 0 });
   const proof = JSON.parse(await readFile(join(runHome, 'native-proof.json'), 'utf8'));
   assert.equal(proof.selectedAccount, true);
-  assert.equal(basename(proof.viewToken), basename(unifiedTokenRelativePath));
-  const view = dirname(proof.viewToken);
-  for (const fileName of [unifiedTokenRelativePath, tokenRelativePath]) {
-    const [selected, linked] = await Promise.all([
-      stat(join(credentialHome, fileName), { bigint: true }),
-      stat(join(view, basename(fileName)), { bigint: true }),
-    ]);
-    assert.deepEqual([linked.dev, linked.ino], [selected.dev, selected.ino], basename(fileName));
-  }
-  await writeFile(join(credentialHome, unifiedTokenRelativePath), expired, { mode: 0o600 });
+  assert.equal(basename(proof.viewToken), unifiedName);
+  assert.deepEqual(await viewCredentials(proof), [unifiedName]);
+  const [selected, linked] = await Promise.all([
+    stat(join(credentialHome, unifiedTokenRelativePath), { bigint: true }),
+    stat(proof.viewToken, { bigint: true }),
+  ]);
+  assert.deepEqual([linked.dev, linked.ino], [selected.dev, selected.ino]);
+});
+
+test('signed CLI helper never falls back to the legacy file once the unified token is unusable', {
+  timeout: 20_000,
+}, async (t) => {
+  const { launch, credentialHome } = await nativeFixture(t, {
+    managed: true, readOnly: false, tokenFile: unifiedTokenRelativePath,
+    setup: async ({ credentialHome }) =>
+      writeFile(join(credentialHome, tokenRelativePath), credential('fixture-selected-account'), { mode: 0o600 }),
+  });
+  const { child } = await launch('turn');
+  assert.deepEqual((await Array.fromAsync(runAgyNativeProcess(child, {}, t.signal, () => {}))).at(-1), {
+    kind: 'exit', code: 0,
+  });
+  await writeFile(join(credentialHome, unifiedTokenRelativePath), credential('fixture-selected-account', '2000-01-01T00:00:00Z'), {
+    mode: 0o600,
+  });
   assert.equal(await refusedLaunch((await launch('turn')).child), 1);
+});
+
+test('signed CLI helper does not judge the other credential by its payload', { timeout: 20_000 }, async (t) => {
+  const { launch } = await nativeFixture(t, {
+    managed: true, readOnly: false, tokenFile: unifiedTokenRelativePath,
+    setup: async ({ credentialHome }) =>
+      writeFile(join(credentialHome, tokenRelativePath), credential('fixture-selected-account', '2000-01-01T00:00:00Z'), {
+        mode: 0o600,
+      }),
+  });
+  const { child } = await launch('turn');
+  assert.deepEqual((await Array.fromAsync(runAgyNativeProcess(child, {}, t.signal, () => {}))).at(-1), {
+    kind: 'exit', code: 0,
+  });
+});
+
+test('signed CLI helper refuses a managed account whose other credential is unsafe', { timeout: 20_000 }, async (t) => {
+  const unsafe = [
+    ['linked', async ({ profileHome, credentialHome }) =>
+      symlink(join(profileHome, tokenRelativePath), join(credentialHome, tokenRelativePath))],
+    ...(process.platform === 'win32'
+      ? []
+      : [['world-readable', async ({ credentialHome }) => chmod(join(credentialHome, tokenRelativePath), 0o644)]]),
+  ];
+  for (const [name, arrange] of unsafe) {
+    const { launch } = await nativeFixture(t, {
+      managed: true, readOnly: false, tokenFile: unifiedTokenRelativePath,
+      setup: async (paths) => {
+        // The linked entry replaces the other credential; the others start as a regular file.
+        if (name !== 'linked')
+          await writeFile(join(paths.credentialHome, tokenRelativePath), credential('fixture-older-account'), {
+            mode: 0o600,
+          });
+        await arrange(paths);
+      },
+    });
+    assert.equal(await refusedLaunch((await launch('turn')).child), 1, name);
+  }
+});
+
+test('signed CLI helper retires the alias of a credential that is no longer the preferred one', {
+  timeout: 20_000,
+}, async (t) => {
+  const { launch, credentialHome } = await nativeFixture(t, { managed: true, readOnly: false });
+  const first = await launch('turn');
+  assert.deepEqual((await Array.fromAsync(runAgyNativeProcess(first.child, {}, t.signal, () => {}))).at(-1), {
+    kind: 'exit', code: 0,
+  });
+  assert.deepEqual(await viewCredentials(JSON.parse(await readFile(join(first.runHome, 'native-proof.json'), 'utf8'))), [
+    legacyName,
+  ]);
+  // A newer CLI signs in beside the older login. The same conversation resumes.
+  await writeFile(join(credentialHome, unifiedTokenRelativePath), credential('fixture-selected-account'), { mode: 0o600 });
+  const second = await launch('turn', 'fixture-conversation');
+  assert.deepEqual((await Array.fromAsync(runAgyNativeProcess(second.child, {}, t.signal, () => {}))).at(-1), {
+    kind: 'exit', code: 0,
+  });
+  const proof = JSON.parse(await readFile(join(second.runHome, 'native-proof.json'), 'utf8'));
+  assert.deepEqual(await viewCredentials(proof), [unifiedName]);
+  assert.equal(proof.selectedAccount, false);
 });
 
 test('signed CLI helper refuses a unified token that other users can read', {
@@ -279,31 +365,49 @@ test('signed CLI helper refuses a unified token that other users can read', {
   assert.equal(await refusedLaunch((await launch('turn')).child), 1);
 });
 
-test('signed CLI helper hands staged images to the native file reader', { timeout: 20_000 }, async (t) => {
-  const { launch, root } = await nativeFixture(t, {
-    managed: true, readOnly: false,
-    setup: async ({ root }) => {
-      await Promise.all(['stage-a', 'stage-b'].map((directory) => mkdir(join(root, directory), { mode: 0o700 })));
-      await Promise.all([
-        writeFile(join(root, 'stage-a', 'one.png'), 'fixture-png'),
-        writeFile(join(root, 'stage-b', 'two.jpg'), 'fixture-jpg'),
-        writeFile(join(root, 'stage-b', 'three.jpg'), 'fixture-jpg'),
-      ]);
-    },
-  });
-  const images = await Promise.all(
-    ['stage-a/one.png', 'stage-b/two.jpg', 'stage-b/three.jpg'].map((path) => realpath(join(root, path))),
-  );
-  const { child, runHome } = await launch('turn', undefined, undefined, { messageImagePaths: images });
-  const frames = await Array.fromAsync(runAgyNativeProcess(child, {}, t.signal, () => {}));
-  assert.deepEqual(frames.at(-1), { kind: 'exit', code: 0 });
-  const proof = JSON.parse(await readFile(join(runHome, 'native-proof.json'), 'utf8'));
-  assert.deepEqual(proof.addDirs.slice(-2), [dirname(images[0]), dirname(images[1])]);
-  const text = await readFile(join(runHome, 'native-input.txt'), 'utf8');
-  assert.ok(text.startsWith('fixture request\n\n[User attachments — read their contents before answering]\n'));
-  for (const path of images) assert.ok(text.includes(JSON.stringify(path)));
-  await symlink(images[0], join(root, 'linked.png'));
-  for (const messageImagePaths of [['relative.png'], [join(root, 'linked.png')]]) {
-    assert.equal(await refusedLaunch((await launch('turn', undefined, undefined, { messageImagePaths })).child), 1);
+test('signed CLI helper admits only the directory that holds the turn\'s staged images', { timeout: 30_000 }, async (t) => {
+  const { launch } = await nativeFixture(t, { managed: true, readOnly: false });
+  let staged;
+  // The Host stages its verified copies under the run home, which also holds the helper input.
+  const stage = (layout) => async ({ runHome }) => {
+    const directory = layout === 'beside-input' ? runHome : join(runHome, 'message-images');
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    staged = { directory, files: ['0.png', '1.jpg'].map((name) => join(directory, name)) };
+    await Promise.all(staged.files.map((file) => writeFile(file, 'fixture-' + basename(file))));
+    if (layout === 'with-stray-file') await writeFile(join(directory, 'notes.txt'), 'fixture');
+  };
+  const turn = (readOnly, layout, extra = {}, nativeSessionId) =>
+    launch('turn', nativeSessionId, undefined, () => ({ readOnly, messageImagePaths: staged.files, ...extra }), stage(layout));
+  for (const [index, readOnly] of [false, true].entries()) {
+    const mode = readOnly ? 'read-only' : 'normal';
+    // Admitted: the image directory alone joins the workspace; the run home never does.
+    // The second admitted turn resumes the first conversation.
+    let recorded;
+    const { child, runHome } = await turn(readOnly, 'dedicated', {}, index ? 'fixture-conversation' : undefined);
+    const frames = await Array.fromAsync(runAgyNativeProcess(child, {}, t.signal, (input) => { recorded = input; }));
+    assert.deepEqual(frames.at(-1), { kind: 'exit', code: 0 }, mode);
+    const proof = JSON.parse(await readFile(join(runHome, 'native-proof.json'), 'utf8'));
+    assert.equal(proof.addDirs.at(-1), await realpath(staged.directory), mode);
+    assert.ok(!proof.addDirs.includes(await realpath(runHome)), mode);
+    // The Host records exactly what the CLI then receives: the user text and the appended references.
+    assert.equal(recorded.promptSuffix, (await readFile(join(runHome, 'native-input.txt'), 'utf8')).slice('fixture request'.length), mode);
+    assert.match(recorded.promptSuffix, /^\n\n\[User attachments — read their contents before answering\]\n/, mode);
+    for (const file of staged.files) assert.ok(recorded.promptSuffix.includes(JSON.stringify(file)), mode);
+    // Refused: a copy beside the helper input, a stray file inside the image directory, a relative path.
+    for (const [layout, extra] of [
+      ['beside-input', {}],
+      ['with-stray-file', {}],
+      ['dedicated', { messageImagePaths: ['relative.png'] }],
+    ]) {
+      const refused = await turn(readOnly, layout, extra);
+      assert.equal(await refusedLaunch(refused.child), 1, `${mode}: ${layout}`);
+    }
   }
+  // Refused: a linked copy.
+  const linked = await launch('turn', undefined, undefined, () => ({ messageImagePaths: staged.files }), async (paths) => {
+    await stage('dedicated')(paths);
+    await rm(staged.files[0]);
+    await symlink(staged.files[1], staged.files[0]);
+  });
+  assert.equal(await refusedLaunch(linked.child), 1);
 });

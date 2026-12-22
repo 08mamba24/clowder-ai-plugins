@@ -51,7 +51,17 @@ export async function* runAgyNativeProcess(child, expected, signal, recordPrepar
           (init.tools !== undefined && (!Array.isArray(init.tools) || init.tools.some((tool) => typeof tool !== 'string' || !tool.trim())))
         ) throw new Error('AGY native init disagrees with the admitted session, agent, cwd, model, permission mode, or tool list');
         bound = sessionId;
-        if (recordPreparedInput) await recordPreparedInput({ nativeInstructions: prepared.nativeInstructions }, signal);
+        if (recordPreparedInput)
+          await recordPreparedInput(
+            {
+              nativeInstructions: prepared.nativeInstructions,
+              // The suffix the helper appends to the frozen user input is part of the recorded request.
+              ...(typeof prepared.promptSuffix === 'string' && prepared.promptSuffix
+                ? { promptSuffix: prepared.promptSuffix }
+                : {}),
+            },
+            signal,
+          );
         yield { kind: 'record', value };
         signal.throwIfAborted();
         await child.writeFrozenInput();

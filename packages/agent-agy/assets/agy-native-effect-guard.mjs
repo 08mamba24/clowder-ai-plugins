@@ -80,7 +80,9 @@ function profileControlPath(path, profileHome) {
     suffix.startsWith('library/keychains/') ||
     suffix === 'library/preferences' ||
     suffix === 'library/preferences/com.apple.security.plist' ||
-    suffix === '.gemini/antigravity-cli/antigravity-oauth-token' ||
+    // Every credential file the CLI keeps under this name: the legacy file, the `-unified` file the current
+    // CLI signs in to, and its session sidecar. The same suffix covers the account and its view.
+    suffix.startsWith('.gemini/antigravity-cli/antigravity-oauth-token') ||
     suffix === '.gemini' ||
     suffix === '.gemini/antigravity-cli' ||
     suffix === '.gemini/antigravity-acp' ||

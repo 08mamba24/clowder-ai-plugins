@@ -14,7 +14,7 @@ import {
 const SHARED_DIRECTORIES = ['brain', 'conversations', 'implicit'];
 /**
  * `agy` 1.5.30 signs in to `antigravity-oauth-token-unified`; a login made by an older CLI keeps the
- * legacy file. The CLI only reads the name it wrote, so the view links each file under its own name.
+ * legacy file. The CLI reads the name it wrote, so the view carries the preferred file alone under its name.
  */
 export const AGY_OAUTH_FILES = ['antigravity-oauth-token-unified', 'antigravity-oauth-token'] as const;
 export type AgyOAuthFileName = (typeof AGY_OAUTH_FILES)[number];
@@ -44,6 +44,25 @@ export function agyOAuthFiles(credentialHome: string): AgyOAuthFileName[] {
   return AGY_OAUTH_FILES.filter((fileName) =>
     lstatSync(join(credentialHome, '.gemini', 'antigravity-cli', fileName), { throwIfNoEntry: false }),
   );
+}
+
+/**
+ * Removes the view's own alias of a credential that is no longer the preferred one, including the dangling
+ * alias linked before the first login. Anything else under that name is not ours to touch.
+ */
+function retireAgyOAuthAlias(alias: string, target: string): void {
+  const stat = lstatSync(alias, { throwIfNoEntry: false });
+  if (!stat) return;
+  const targetStat = lstatSync(target, { throwIfNoEntry: false });
+  const ours =
+    (stat.isSymbolicLink() && resolve(readlinkSync(alias)) === target) ||
+    (stat.isFile() &&
+      targetStat?.isFile() &&
+      !targetStat.isSymbolicLink() &&
+      stat.dev === targetStat.dev &&
+      stat.ino === targetStat.ino);
+  if (!ours) throw new Error('agy_account_view_link_changed');
+  rmSync(alias);
 }
 
 function assertAgyCredentialHome(home: string): void {
@@ -202,13 +221,20 @@ export function prepareAgyAccountDataView(
     }
     link(target, join(view, name), isDir, { ...linkOpts, allowPromoteToCanonical: !isDir });
   }
-  // Before the first login every name is linked, so a login made through the view lands in the account.
+  // Exactly one credential reaches the CLI: the one it reads, unified first, so the Host's status and the
+  // carrier always see the same file. Every credential present in the account must be safe, whichever is
+  // used. Before the first login every name is linked, so a login made through the view lands in the account.
   const oauthFiles = agyOAuthFiles(account);
   for (const fileName of oauthFiles.length ? oauthFiles : AGY_OAUTH_FILES) {
     const oauthTarget = join(account, '.gemini', 'antigravity-cli', fileName);
     const oauthStat = lstatSync(oauthTarget, { throwIfNoEntry: false });
     if (oauthStat) {
-      if (!oauthStat.isFile() || oauthStat.isSymbolicLink()) throw new Error('agy_shared_session_file_unsafe');
+      if (
+        !oauthStat.isFile() ||
+        oauthStat.isSymbolicLink() ||
+        (process.platform !== 'win32' && (oauthStat.mode & 0o077) !== 0)
+      )
+        throw new Error('agy_shared_session_file_unsafe');
       if (
         oauthStat.nlink !== 1 &&
         (process.platform !== 'win32' ||
@@ -217,7 +243,9 @@ export function prepareAgyAccountDataView(
         throw new Error('agy_shared_session_file_unsafe');
       }
     }
-    link(oauthTarget, join(view, fileName), false, { ...linkOpts, allowPromoteToCanonical: false });
+    const alias = join(view, fileName);
+    if (oauthFiles.length && fileName !== oauthFiles[0]) retireAgyOAuthAlias(alias, oauthTarget);
+    else link(oauthTarget, alias, false, { ...linkOpts, allowPromoteToCanonical: false });
   }
   return view;
 }
