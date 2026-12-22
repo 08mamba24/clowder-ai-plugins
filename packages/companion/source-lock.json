@@ -167,12 +167,12 @@
     "builder": "cat-cafe .cat-cafe/evidence/f336-production/20261201-page-stage/build_director.py, then export_director_skin.py (with pack_director_props.py)",
     "command": "python3 -I build_director.py; python3 -I export_director_skin.py <output directory>",
     "scale": 0.45,
-    "reproduction": "export_director_skin.py exports build_director.py's director-world.js as world.json beside its three atlases and packs 奶盖's three paper-plane props into director-props.webp; run into an empty directory it reproduces these five files byte for byte",
+    "reproduction": "export_director_skin.py exports build_director.py's director-world.js as world.json beside its three atlases and packs 奶盖's three paper-plane props into director-props.webp; run into an empty directory it reproduces these five files byte for byte; then scripts/weave-joins.mjs in this package adds the run, the launch and the joins to world.json",
     "creator": "opus55",
     "files": [
       {
         "destination": "assets/skins/xianxian-director/world.json",
-        "sha256": "1525d9e86dff186a4a667d4096dfdd53ce9f9eafae89a1bfa01337cf9153a6e8"
+        "sha256": "301dd37ebdeea7dd729b6afeb9038c9c1bd35b0486a9afef49d28ba4badddd6f"
       },
       {
         "destination": "assets/skins/xianxian-director/director-atlas-0.webp",
