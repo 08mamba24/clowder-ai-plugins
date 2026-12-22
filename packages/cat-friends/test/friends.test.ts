@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { createCatFriendsPlugin } from '../src/index.ts';
 import { fromB64u, Identity, newId } from '../src/protocol/keys.ts';
 import { sealPacket } from '../src/protocol/packet.ts';
 import { RelayClient } from '../src/protocol/relay.ts';
@@ -36,6 +37,36 @@ test('an invite makes both homes friends once, and shares only the reception cat
   assert.deepEqual([us?.name, us?.cats], ['河边的猫咖', ['opus56大名']]);
   await assert.rejects(ours.actions['catFriends.add']({ invite: code }, ours.says('work')), /已经用过/);
   assert.equal((await stat(join(ours.host.dataPath, 'identity.key'))).mode & 0o777, 0o600);
+});
+
+test('an invite already given out still works after the home restarts, and so does the friendship', async (t) => {
+  const relay = await startRelay();
+  const ours = await openHome('河边的猫咖', 'opus56', relay.url);
+  const theirs = await openHome('山上的猫咖', 'yanyan', relay.url);
+  const online = async (count: number) => {
+    for (let i = 0; i < 200 && relay.online() !== count; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  };
+  const running: { stop(): unknown }[] = [ours];
+  t.after(async () => {
+    for (const home of running) await home.stop();
+    relay.close();
+  });
+  const restart = async (home: { stop(): unknown }) => {
+    await home.stop();
+    await online(0);
+    const again = await createCatFriendsPlugin().create().start(theirs.host);
+    running.push(again);
+    await online(1);
+    return again;
+  };
+  const { code } = await theirs.actions['catFriends.invite'](null, theirs.says('work'));
+  const again = await restart(theirs);
+  assert.equal((await ours.actions['catFriends.add']({ invite: code }, ours.says('work'))).added, '山上的猫咖');
+  await ours.stop();
+  await restart(again);
+  await ours.refresh();
+  assert.equal((await (await write(ours, '山上的猫咖', '重启完还在吗')).send()).result, 'delivered');
+  assert.equal(theirs.letters.length, 1);
 });
 
 test('a letter goes out only after the owner answers the draft, and only once', async (t) => {

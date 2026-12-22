@@ -57,8 +57,9 @@ export class CatFriends {
     });
     this.problem = null;
     await this.#watchFriends();
-    // Friends can only reach us while we are connected. With nobody to hear from, stay off the relay.
-    if (this.#watched.length > 0) this.#relay.connect().catch(() => {});
+    // Friends, and anyone holding our invite, can only reach us while we are connected. With nobody to hear from, stay off the relay.
+    const { invite } = await this.#state.read();
+    if (this.#watched.length > 0 || (invite && invite.expiresAt > Date.now())) this.#relay.connect().catch(() => {});
   }
 
   stop(): void {
