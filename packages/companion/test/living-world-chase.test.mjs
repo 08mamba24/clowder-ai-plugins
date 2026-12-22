@@ -37,7 +37,7 @@ test('the joins name real clips and frames, and each can only lead on, never bac
       assert.ok(['ST', 'CROUCH', 'PIN', 'UP', 'SS'].includes(hub), `${name}: ${hub}`);
       for (const [to, [frame, dx]] of Object.entries(into)) {
         assert.ok(WORLD.clips[to] && frame >= 0 && frame < WORLD.clips[to].frames.length - 1, `${name} > ${to}:${frame}`);
-        assert.ok(Math.abs(dx) <= 24, `${name} > ${to}: he moves on ${dx} canvas px`);
+        assert.ok(Math.abs(dx) <= (name === 'run' ? 48 : 24), `${name} > ${to}: he moves on ${dx} canvas px`);   // flat out: two frames' way
       }
     }
     if (c.enter) assert.ok(c.enter < c.frames.length / 2, `${name}: enters at ${c.enter}`);
