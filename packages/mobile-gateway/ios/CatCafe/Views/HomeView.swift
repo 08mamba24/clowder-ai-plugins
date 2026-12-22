@@ -292,6 +292,16 @@ struct HomeView: View {
 
     private func open(_ card: Peek) {
         peek = nil
+        // An approval opens on its To-do row, where it is decided (the host's id: `approval:<producer>:<proposalId>`).
+        if let waiting = card.snooze.first, waiting.kind == "approval" {
+            let parts = waiting.id.split(separator: ":", maxSplits: 2).map(String.init)
+            if parts.count == 3, parts[0] == "approval",
+               let row = app.todo.approvalItem(producerId: parts[1], proposalId: parts[2]) {
+                app.inboxTarget = row.id
+                app.showTodo = true
+                return
+            }
+        }
         app.open(conversationId: card.conversationId, title: card.conversationTitle, focusMessageId: card.focusMessageId)
     }
 

@@ -967,6 +967,14 @@ public enum MessageBlock: Codable, Hashable, Sendable {
         /// The host card's `meta` as written: a memory receipt's rows are `meta.memoryGroup` (see `MemoryReceipts`).
         public var meta: JSONValue?
 
+        /// The approval this card asks for, as the host stamps it (`meta.approval`, `buildApprovalCardBlock`).
+        public var approval: (producerId: String, proposalId: String)? {
+            guard let producerId = meta?["approval"]?["producerId"]?.stringValue, !producerId.isEmpty,
+                  let proposalId = meta?["approval"]?["canonicalProposalId"]?.stringValue, !proposalId.isEmpty
+            else { return nil }
+            return (producerId, proposalId)
+        }
+
         public init(title: String, body: String? = nil, tone: String? = nil, fields: [Field]? = nil,
                     links: [Link]? = nil, actions: [Action]? = nil, resolution: Resolution? = nil, meta: JSONValue? = nil) {
             self.title = title

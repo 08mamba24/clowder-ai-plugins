@@ -332,6 +332,13 @@ final class TodoStore {
         return rows
     }
 
+    /// The To-do row of an approval card a cat posted in a conversation, a decided row still shown included.
+    func approvalItem(producerId: String, proposalId: String) -> OwnerAttentionItem? {
+        visibleItems.first {
+            $0.decision?.approval?.sourceFeatureId == producerId && $0.decision?.approval?.proposalId == proposalId
+        }
+    }
+
     /// The rows of `group`, without the @ of `conversationInView` (the conversation he is looking at).
     func visibleItems(in group: OwnerAttentionGroup, besides conversationInView: String? = nil) -> [OwnerAttentionItem] {
         visibleItems.filter { $0.group == group && !$0.isMention(in: conversationInView) }
