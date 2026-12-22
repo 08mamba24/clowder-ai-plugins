@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, mkdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { test } from 'node:test';
@@ -123,6 +123,14 @@ async function nativeFixture(t, { managed = false, readOnly = true, tokenFile = 
   return { launch, root, profileHome, credentialHome, historyFile };
 }
 
+/** Reads a helper that refuses the launch to its end and returns its exit code. */
+async function refusedLaunch(child) {
+  const records = [];
+  for await (const record of readNdjson(child.stdout)) records.push(record);
+  assert.deepEqual(records, [{ event: 'launch_failed', code: 'native_launch_unavailable' }]);
+  return (await Array.fromAsync(child.exit))[0].code;
+}
+
 test('signed CLI helper stages real native files, binds frozen input and resumes the same conversation', {
   skip: process.platform === 'darwin' ? 'macOS keychain preparation has its own isolated contract' : false,
   timeout: 20_000,
@@ -229,11 +237,46 @@ test('signed CLI helper rejects a linked unified token instead of falling back t
     setup: async ({ profileHome, credentialHome }) =>
       symlink(join(profileHome, tokenRelativePath), join(credentialHome, unifiedTokenRelativePath)),
   });
-  const { child } = await launch('turn');
-  const records = [];
-  for await (const record of readNdjson(child.stdout)) records.push(record);
-  assert.deepEqual(records, [{ event: 'launch_failed', code: 'native_launch_unavailable' }]);
-  assert.equal((await Array.fromAsync(child.exit))[0].code, 1);
+  assert.equal(await refusedLaunch((await launch('turn')).child), 1);
+});
+
+test('signed CLI helper prefers a valid unified token and never falls back to the legacy file', {
+  timeout: 20_000,
+}, async (t) => {
+  const expired = JSON.stringify({
+    auth_method: 'consumer', token: { access_token: 'fixture-selected-account', expiry: '2000-01-01T00:00:00Z' },
+  });
+  const { launch, credentialHome } = await nativeFixture(t, {
+    managed: true, readOnly: false, tokenFile: unifiedTokenRelativePath,
+    setup: async ({ credentialHome }) => writeFile(join(credentialHome, tokenRelativePath), expired, { mode: 0o600 }),
+  });
+  const { child, runHome } = await launch('turn');
+  const frames = await Array.fromAsync(runAgyNativeProcess(child, {}, t.signal, () => {}));
+  assert.deepEqual(frames.at(-1), { kind: 'exit', code: 0 });
+  const proof = JSON.parse(await readFile(join(runHome, 'native-proof.json'), 'utf8'));
+  assert.equal(proof.selectedAccount, true);
+  assert.equal(basename(proof.viewToken), basename(unifiedTokenRelativePath));
+  const view = dirname(proof.viewToken);
+  for (const fileName of [unifiedTokenRelativePath, tokenRelativePath]) {
+    const [selected, linked] = await Promise.all([
+      stat(join(credentialHome, fileName), { bigint: true }),
+      stat(join(view, basename(fileName)), { bigint: true }),
+    ]);
+    assert.deepEqual([linked.dev, linked.ino], [selected.dev, selected.ino], basename(fileName));
+  }
+  await writeFile(join(credentialHome, unifiedTokenRelativePath), expired, { mode: 0o600 });
+  assert.equal(await refusedLaunch((await launch('turn')).child), 1);
+});
+
+test('signed CLI helper refuses a unified token that other users can read', {
+  timeout: 20_000,
+  skip: process.platform === 'win32' ? 'POSIX mode bits are not the Windows permission check' : false,
+}, async (t) => {
+  const { launch, credentialHome } = await nativeFixture(t, {
+    managed: true, readOnly: false, tokenFile: unifiedTokenRelativePath,
+    setup: async ({ credentialHome }) => chmod(join(credentialHome, unifiedTokenRelativePath), 0o644),
+  });
+  assert.equal(await refusedLaunch((await launch('turn')).child), 1);
 });
 
 test('signed CLI helper hands staged images to the native file reader', { timeout: 20_000 }, async (t) => {
@@ -261,9 +304,6 @@ test('signed CLI helper hands staged images to the native file reader', { timeou
   for (const path of images) assert.ok(text.includes(JSON.stringify(path)));
   await symlink(images[0], join(root, 'linked.png'));
   for (const messageImagePaths of [['relative.png'], [join(root, 'linked.png')]]) {
-    const rejected = await launch('turn', undefined, undefined, { messageImagePaths });
-    const records = [];
-    for await (const record of readNdjson(rejected.child.stdout)) records.push(record);
-    assert.deepEqual(records, [{ event: 'launch_failed', code: 'native_launch_unavailable' }]);
+    assert.equal(await refusedLaunch((await launch('turn', undefined, undefined, { messageImagePaths })).child), 1);
   }
 });
