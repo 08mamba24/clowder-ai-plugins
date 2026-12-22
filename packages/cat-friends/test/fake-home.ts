@@ -22,7 +22,7 @@ export async function openHome(homeName: string, receptionCat: string, relayUrl:
       get: async (key) => (stored.has(key) ? { revision: 1, value: structuredClone(stored.get(key)) } : undefined),
       set: async (key, value) => void stored.set(key, structuredClone(value)),
     },
-    members: { get: async (id) => ({ displayName: `${id}大名` }) },
+    members: { get: async (id) => ({ displayName: '布偶猫', nickname: `${id}大名` }) },
     threads: {
       get: async (id) => (threads.has(id) ? { id } : null),
       create: async ({ title }) => {

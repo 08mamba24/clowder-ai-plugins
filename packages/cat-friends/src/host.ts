@@ -6,7 +6,7 @@ export interface CatFriendsHost {
     get(key: string): Promise<{ readonly revision: number; readonly value: unknown } | undefined>;
     set(key: string, value: unknown): Promise<unknown>;
   };
-  readonly members?: { get(catId: string): Promise<{ readonly displayName?: string } | null> };
+  readonly members?: { get(catId: string): Promise<{ readonly nickname?: string; readonly displayName?: string } | null> };
   readonly threads: {
     get(threadId: string): Promise<{ readonly id: string } | null>;
     create(input: { title: string; participants?: readonly string[] }): Promise<{ readonly id: string }>;

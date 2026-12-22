@@ -227,7 +227,11 @@ export class CatFriends {
   /** What friends learn about this home: its name and the one cat that receives letters. */
   async #card(author?: string) {
     const { settings } = this.#running();
-    const label = async (catId: string) => (await this.#host.members?.get(catId))?.displayName ?? catId;
+    // Several cats can share a breed name; friends should see what this one is actually called.
+    const label = async (catId: string) => {
+      const member = await this.#host.members?.get(catId);
+      return member?.nickname ?? member?.displayName ?? catId;
+    };
     const name = await label(settings.receptionCat);
     return {
       name: settings.homeName,
