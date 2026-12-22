@@ -22,6 +22,8 @@ function chase(seed, stand) {
   until(w, 25000, i => { if (i.play) { seen = true; ticks.push({ x: i.fx, clip: i.clip, i: i.i, size: i.size }); } return seen && !i.play; });
   return ticks;
 }
+/** the drawing on the screen: two places in a clip may hold the same one */
+const drawn = q => WORLD.clips[q.clip].frames[q.i];
 /** The strides and springs he covers ground by: a new one when a looping clip starts over or another clip takes over. */
 function beats(ticks) {
   const out = []; let cur = null, was = null;
@@ -62,13 +64,26 @@ test('he covers the road running, and never leaps along it: at most two springs 
   assert.ok(road.run > 2 * road['ball-pounce'], `ran ${road.run.toFixed(0)} heights, sprang ${road['ball-pounce'].toFixed(0)}`);
 });
 
+test('a spring out of the run carries his speed on: never less than half of it', () => {
+  const plant = WORLD.clips['ball-pounce'].plant, kept = [];
+  for (const c of chases) for (const [k, q] of c.ticks.entries()) {
+    if (q.clip !== 'ball-pounce' || k < 6 || c.ticks[k - 1].clip !== 'run') continue;
+    let end = k; while (c.ticks[end + 1] && c.ticks[end + 1].clip === 'ball-pounce' && c.ticks[end + 1].i < plant) end++;
+    const speed = (a, b) => Math.abs(c.ticks[b].x - c.ticks[a].x) / q.size / (b - a) / TICK * 1000;   // from the first tick on: the join's own step is no speed
+    kept.push({ at: `${c.name}, tick ${k}: ${speed(k - 5, k - 1).toFixed(2)} heights/s in, ${speed(k, end).toFixed(2)} on`, share: speed(k, end) / speed(k - 5, k - 1) });
+  }
+  assert.ok(kept.length >= 40, `enough springs to tell (${kept.length})`);
+  const lost = kept.filter(q => q.share < 0.5).map(q => q.at);
+  assert.deepEqual(lost.slice(0, 6), [], `${lost.length} of ${kept.length}`);
+});
+
 test('while he covers ground his pose changes all the time', () => {
   let worst = { ms: 0 };
   for (const c of chases) {
     let ms = 0;
     c.ticks.forEach((q, k) => {
       const p = c.ticks[k - 1]; if (!p) return;
-      ms = p.clip === q.clip && p.i === q.i && Math.abs(q.x - p.x) / q.size * 1000 / TICK > 1.5 ? ms + TICK : 0;
+      ms = drawn(p) === drawn(q) && Math.abs(q.x - p.x) / q.size * 1000 / TICK > 1.5 ? ms + TICK : 0;
       if (ms > worst.ms) worst = { ms, at: `${c.name}: ${q.clip} ${q.i}` };
     });
   }

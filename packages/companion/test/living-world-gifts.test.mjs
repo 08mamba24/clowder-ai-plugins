@@ -109,7 +109,7 @@ test('纸飞机: from the edge behind him, over his head, gliding down in front 
       assert.ok(contact && contact.before, `seed ${seed}: seen as his paws stopped it`);
       assert.equal(contact.x, contact.before.x, `seed ${seed}: it stops where it was`);
       assert.equal(w.brain.planeState().x, contact.x, `seed ${seed}: and stays there`);
-      assert.ok((contact.x - touchdown) * Q.nd > -0.75 * w.brain.S.size && (contact.x - rest) * Q.nd < 1, `seed ${seed}: pinned on its last stretch down or its slide (${Math.round(contact.x)}, touchdown ${Math.round(touchdown)}, rest ${Math.round(rest)})`);
+      assert.ok((contact.x - touchdown) * Q.nd > -0.6 * w.brain.S.size && (contact.x - rest) * Q.nd < 1, `seed ${seed}: pinned on its last stretch down or its slide (${Math.round(contact.x)}, touchdown ${Math.round(touchdown)}, rest ${Math.round(rest)})`);
     }
     if (until(w, 20000, () => w.brain.planeState().phase === 'caught')) caught++;
   }
