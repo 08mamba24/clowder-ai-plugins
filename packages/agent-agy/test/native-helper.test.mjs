@@ -354,6 +354,45 @@ test('signed CLI helper retires the alias of a credential that is no longer the 
   assert.equal(proof.selectedAccount, false);
 });
 
+test('signed CLI helper retires that alias after its credential has left the account', {
+  timeout: 20_000,
+}, async (t) => {
+  const { launch, credentialHome } = await nativeFixture(t, { managed: true, readOnly: false });
+  const first = await launch('turn');
+  assert.deepEqual((await Array.fromAsync(runAgyNativeProcess(first.child, {}, t.signal, () => {}))).at(-1), {
+    kind: 'exit', code: 0,
+  });
+  // The older login is removed; only the newer CLI's sign-in is left.
+  await rm(join(credentialHome, tokenRelativePath));
+  await writeFile(join(credentialHome, unifiedTokenRelativePath), credential('fixture-selected-account'), { mode: 0o600 });
+  const second = await launch('turn', 'fixture-conversation');
+  assert.deepEqual((await Array.fromAsync(runAgyNativeProcess(second.child, {}, t.signal, () => {}))).at(-1), {
+    kind: 'exit', code: 0,
+  });
+  const proof = JSON.parse(await readFile(join(second.runHome, 'native-proof.json'), 'utf8'));
+  assert.deepEqual(await viewCredentials(proof), [unifiedName]);
+});
+
+test('signed CLI helper refuses a leftover under the other name that is not its own link', {
+  timeout: 20_000,
+}, async (t) => {
+  const { launch, credentialHome } = await nativeFixture(t, { managed: true, readOnly: false });
+  const first = await launch('turn');
+  assert.deepEqual((await Array.fromAsync(runAgyNativeProcess(first.child, {}, t.signal, () => {}))).at(-1), {
+    kind: 'exit', code: 0,
+  });
+  const firstProof = JSON.parse(await readFile(join(first.runHome, 'native-proof.json'), 'utf8'));
+  const view = dirname(firstProof.viewToken);
+  // A file under the older name that no longer leads into the account, where a hard-linked alias keeps
+  // its content after the account's file is gone.
+  await rm(join(view, legacyName));
+  await writeFile(join(view, legacyName), credential('fixture-leftover'), { mode: 0o600 });
+  await rm(join(credentialHome, tokenRelativePath));
+  await writeFile(join(credentialHome, unifiedTokenRelativePath), credential('fixture-selected-account'), { mode: 0o600 });
+  assert.equal(await refusedLaunch((await launch('turn', 'fixture-conversation')).child), 1);
+  assert.equal(await readFile(join(view, legacyName), 'utf8'), credential('fixture-leftover'));
+});
+
 test('signed CLI helper refuses a unified token that other users can read', {
   timeout: 20_000,
   skip: process.platform === 'win32' ? 'POSIX mode bits are not the Windows permission check' : false,
