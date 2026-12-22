@@ -3,7 +3,7 @@
 // back to his old seat; a ball on the top edge was forgotten, or climbed for when it was gone.)
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { saved, until, world } from './living-world-fixture.mjs';
+import { gripPoint, saved, until, world } from './living-world-fixture.mjs';
 
 function at(seed, scene = {}, { quiet = false } = {}) {
   const w = world({ seed });
@@ -105,4 +105,32 @@ test('a toy given while he sniffs your resting hand: he leaves it for the toy, t
   w.run(1000);
   w.engine.give('plane');
   assert.ok(until(w, 12000, i => TOOK.plane(w, i)), 'after the plane');
+});
+
+test('called away in the middle of a run: he pulls up within a few strides, and does not run on to where the ball was going', () => {
+  // Astra #380: the box dragged, or a walk asked for; he set out to pull up, then planned the rest of the way to the old ball
+  const AWAY = {
+    walk: w => w.brain.walkTo(800),
+    box: w => { const [x, y] = gripPoint(w); assert.ok(w.engine.pointerDown(x, y)); w.engine.pointerMove(x - 30, y); w.engine.pointerUp(); },
+    taken: w => { const b = w.brain.ballState(); assert.ok(w.engine.pointerDown(b.x, w.brain.segs().find(s => s.id === 'floorL').y - (b.h || 0) - 8)); },
+  };
+  let checked = 0;
+  for (const [how, away] of Object.entries(AWAY)) for (const stand of [150, 64]) for (const seed of [21, 22, 23, 24, 25, 26]) {
+    const w = world({ seed, stand });
+    w.engine.layout(1728, 1000, stand);
+    w.engine.restoreScene(saved({ pose: { hub: 'SS', facing: 'right', x: 0.12 }, ball: { x: 0.2, h: 0, ceil: false }, box: how === 'box' ? { x: 0.91 } : null, paper: null }));
+    w.run(500);
+    const b = w.brain.ballState(), y = w.brain.segs().find(s => s.id === 'floorL').y - 8;
+    assert.ok(w.engine.pointerDown(b.x, y));
+    for (let k = 1; k <= 8; k++) { w.run(16); w.engine.pointerMove(b.x + 14 * k, y - 10 * k); }
+    w.engine.pointerUp();
+    if (!until(w, 4000, i => i.clip === 'run')) continue;
+    w.run(160);
+    if (w.brain.info().clip !== 'run') continue;
+    const from = w.brain.info().fx; away(w); checked++;
+    assert.ok(until(w, 3000, i => i.clip !== 'run' && i.clip !== 'brake'), `${how}, size ${stand}, seed ${seed}: he comes to a stand`);
+    const far = Math.abs(w.brain.info().fx - from) / stand;
+    assert.ok(far < 3.5, `${how}, size ${stand}, seed ${seed}: ${far.toFixed(1)} heights further`);
+  }
+  assert.ok(checked >= 30, `running in enough of them to tell (${checked})`);
 });

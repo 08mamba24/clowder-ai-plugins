@@ -9,6 +9,8 @@
 // Time is the caller's: advance(dt) steps him by dt ms of engine time (world.mjs stops that clock while the window is
 // hidden). Positions are window px: (fx, fy) is where his paws stand; k = window px per canvas px (STAND_H canvas px =
 // his standing height, S.size window px).
+import { GAIT, halfSteps, planRun, runTime, skidLen, skidSteps, unlike } from './gait.mjs';
+
 export function createDirectorBrain({ data: WD, now = () => performance.now(), seed = 7, hitContext = null, reducedMotion = () => false }) {
 const sum = (a, i0 = 0, i1) => (a || []).slice(i0, i1).reduce((p, v) => p + v, 0);
 const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
@@ -283,7 +285,8 @@ let ask = null;
 const can = name => !ask || !!ask.into[name];
 /** the frame a clip will start at if it is played now */
 const entryOf = name => (ask && ask.into[name] ? ask.into[name][0] : C[name].enter || 0);
-function joinShift(name) { if (ask && !ask.shifted && ask.into[name]) { ask.shifted = true; cat.fx += ask.into[name][1] * V.k * cat.facing; } }
+const joinDx = name => (ask && !ask.shifted && ask.into[name] ? ask.into[name][1] * V.k * cat.facing : 0);   // how far the join into it moves him on
+function joinShift(name) { if (ask && !ask.shifted && ask.into[name]) { cat.fx += joinDx(name); ask.shifted = true; } }
 function joinStep() {
   const J = clip().joins; if (!J || cat.back || cat.wantReact || cat.goalVer !== S.goalVer) return false;
   let j = null; for (const q of J) if (cat.i >= q[0]) j = q;
@@ -309,7 +312,7 @@ function play(name, at = 0) {
   cat.last = cat.clip; cat.clip = name; cat.i = at - 1; cat.fixAt = at; cat.loops = 0; cat.exitRun = null; cat.rev = false; cat.back = false;
   if (name !== 'ball-pounce') cat.pounce = null;
   if (name !== 'leap-catch') cat.leap = null;
-  if (name !== 'run') cat.run = null;
+  if (name !== 'run' && name !== 'brake') cat.run = null;
   const nc = C[name], ef = (nc.entryFrom && nc.entryFrom[cat.last]) || nc.entryAny;
   cat.fix = ef ? [ef[0] - ((nc.dx || [])[at] || 0), 0] : null;
   if (nc.kind === 'hub') cat.holdMs = cat.holdNext || 0, cat.holdNext = 0;
@@ -321,13 +324,14 @@ function show() {
   if (cat.draft && cat.clip === 'fs-draft') return draftStep();
   if (cat.xa && cat.clip === cat.xa.name) return extraStep();
   if (cat.back) { if (cat.i <= 0) { cat.back = false; return decide(C[cat.clip].frm, cat.clip); } cat.i--; return; }   // a clip played backwards (standing up out of the crouch)
+  if (cat.run && cat.clip === 'run') return runBeat();
   const c = clip(); cat.i++;
   if (cat.i >= c.frames.length) {
     if (c.loop) { cat.i = 0; cat.loops++; }
     else return ended();
   }
   if (cat.hop && cat.clip === cat.hop.name) { jumpBeat(); if (rebound()) return; }
-  if (cat.run && cat.clip === 'run') return runBeat();
+  if (cat.run && cat.clip === 'brake') return runBeat();
   if (cat.pounce && cat.clip === 'ball-pounce') { pounceBeat(); joinStep(); return; }
   if (cat.wall) return wallBeat();
   let dx = c.dx ? c.dx[cat.i] : 0;
@@ -366,6 +370,7 @@ function clipFrameMs() {
   if (c.kind === 'idle') return 1000 / c.fps / (cat.exitRun ? exitX() : cat.play && cat.clip === 'crouch-wait' ? (cat.play.mode === 'lure' ? CROUCH_X : CROUCH_TOY_X) : 1);
   if (c.kind === 'cycle') return loopMs();
   if (c.kind === 'transition') {
+    if (running()) return cat.run.steps[cat.run.k].ms;
     if (cat.draft && cat.clip === 'fs-draft') return draftMs();
     if (cat.xa && cat.clip === cat.xa.name) return extraMs();
     if (cat.clip === 'leap-catch') return leapMs(cat.i);
@@ -1024,46 +1029,70 @@ function ballPlay(o) {
 }
 /** he sets out at it afresh: how this approach goes */
 function approach(P) { Object.assign(P, { phase: 'stand', again: false, touched: false, result: null, pinned: false, eager: null, air: false, turns: 0, room: 0, dashes: 0, w: 0, wiggles: drnd() < PLAY_WIGGLE ? 1 : 0, spring: drnd() < PLAY_SPRING, aim: rr(AIM_MS[0], AIM_MS[1]) }); }
-// ---- the run (12-21: until now he walked, four drawings a cycle, at a ball rolling away). Clip `run` is 奶盖's jump down
-// looped from its landing back into its take-off, a kitten's bounds; the page carries him, RUN_LEN of his height a bound,
-// RUN_GROUND as fast while his paws are down, RUN_H of his height on top of the lift drawn. startDash(x, out): so that he is
-// at x at the frame he leaves it by: 'pounce' = springing out of the landing, else a little later. Each bound is fitted
-// again to where the toy is going (chaseX), so he follows one that rolls.
-const RUN = !!(C.run && C.run.loopAt && C.launch), RUN_LEN = 1.55, RUN_H = 0.06, RUN_GROUND = 0.5, RUN_LEAVE = { pounce: 25, stand: 28 };
-const runW = i => (i >= C.run.takeoff && i < C.run.landing ? 1 : RUN_GROUND);
-const runSum = (a, b) => { let n = 0; for (let i = a; i < b; i++) n += runW(i); return n; };
-const runFit = (at, D, out, len = RUN_LEN) => {
-  const c = C.run, one = runSum(c.loopTo, c.loopAt), end = RUN_LEAVE[out]; let best = null;
-  for (let n = 1; n <= 9; n++) {
-    const w = n === 1 ? runSum(at, end) : runSum(at, c.loopAt) + (n - 2) * one + runSum(c.loopTo, end), px = D / w, off = Math.abs(Math.log(Math.max(px, 1e-3) * one / (len * S.size)));
-    if (!best || off < best.off) best = { n, px, off, frames: n === 1 ? end - at : c.loopAt - at + (n - 2) * (c.loopAt - c.loopTo) + end - c.loopTo };
-  }
-  best.px = Math.min(best.px, 1.5 * len * S.size / one); return best;
-};
-const runMs = (D, out) => { const f = runFit(entryOf('run'), D, out); return f.frames * 1000 / C.run.fps / C.run.speed; };
+// ---- the run (12-21): gait.mjs plans it, half stride by half stride, clip `run` is 奶盖's gallop and `brake` his braking, down
+// into the crouch. startDash(x, out): so that he is at x when he leaves it: 'pounce' = springing out of the gather, 'stand' =
+// braking (or, with less room than SKID_ROOM heights, down into his crouch out of the gather). Before every half stride it is
+// planned afresh to where the toy is going (runTo), at the speed he has, so he follows one that rolls. Lengths in heights:
+const RUN_V = 3.2, RUN_LIFT = 0.055;   // the speed he sets out at, off his hind paws (heights/s); how high at the top of a half stride one height long
+const SKID_ROOM = 2.1, SKID_MS = 30;   // SKID_MS: a drawing of the brake once he has come to a stand
+const PULL_UP = 1.5, STRIDE_LEAST = 0.4;   // the way he pulls up in with nothing to stop for; the least share of its speed a half stride covers
+const RUN_ON = C.run && C.run.joins ? C.run.joins[0][2]['ball-pounce'][1] : 0;   // canvas px the join from the run into the spring moves him on
+const SPRING_KEEPS = 0.55;   // he springs out of the run only if the spring carries on this share of his speed; else he brakes
+const running = () => !!cat.run && (cat.clip === 'run' || cat.clip === 'brake');
+const halfAt = i => (i >= C.run.halves[1].stance[0] ? 1 : 0);
+// from a stand he sinks and gathers first (the clip's lead): its drawings from i on, as steps before the first half stride
+const leadSteps = i => { const L = C.run.lead, H = S.size / V.k; return L.go.slice(Math.max(0, i - L.from), i < L.from ? 0 : undefined).map((go, k) => ({ i: i + k, ms: L.ms, go: go / H, air: 0 })); };
+const runMs = (D, out) => { const i = entryOf('run'), lead = leadSteps(i); return lead.length * C.run.lead.ms + runTime({ D: Math.max(0, D) / S.size, v: RUN_V, half: halfAt(i), out }); };
 function startDash(x, out) {
   if (!can('run')) return;
   joinShift('run');
-  const L = seg(cat.seg), R = { x: cat.fx, dir: cat.facing, out, to: clamp(x, L.x0, L.x1), len: RUN_LEN * rr(0.88, 1.15), i: null };
-  Object.assign(R, runFit(entryOf('run'), Math.max(0, (R.to - R.x) * R.dir), out, R.len));
-  cat.run = R; S.runs.push({ t: Math.round(S.simT), from: Math.round(R.x), to: Math.round(R.to), bounds: R.n, out }); if (S.runs.length > 100) S.runs.shift();
+  const L = seg(cat.seg), was = cat.run, meet = !!(cat.play && cat.play.meet), to = clamp(x, L.x0, L.x1), D = (to - cat.fx) * cat.facing / S.size;
+  cat.run = { x: cat.fx, dir: cat.facing, out: out === 'pounce' ? out : D < SKID_ROOM ? 'down' : 'skid', to, half: halfAt(entryOf('run')), from: entryOf('run'), at: was ? was.at : 0, v: was ? was.v : RUN_V,
+    top: was ? was.top : meet ? GAIT.top : GAIT.top * rr(1 - GAIT.topSpread, 1 + GAIT.topSpread), phase: was ? was.phase : meet ? 0 : rr(0, 6.28), steps: null, k: 0, last: false,
+    log: { t: Math.round(S.simT), from: Math.round(cat.fx), to: Math.round(to), out, halves: [] } };
+  S.runs.push(cat.run.log); if (S.runs.length > 100) S.runs.shift();
   play('run');
 }
-function runBeat() {
-  const R = cat.run, c = C.run;
-  if (R.i != null) R.x += R.dir * R.px * runW(R.i) * (R.n <= 1 && R.i >= RUN_LEAVE[R.out] ? 0.5 : 1);
-  if (cat.i >= c.loopAt && R.n > 1 && cat.play && !cat.play.end) {   // into the next bound, after where it is going now
-    const n = R.n - 1, to = runTo(cat.play), L = seg(cat.seg); if (to != null && (to - R.x) * R.dir > 0) R.to = clamp(to, L.x0, L.x1);
-    cat.i = c.loopTo; Object.assign(R, runFit(c.loopTo, Math.max(0, (R.to - R.x) * R.dir), R.out, R.len)); R.n = Math.min(R.n, n + 2);
+/** the next half stride, from where he is to where the toy is going now */
+function nextHalf() {
+  const R = cat.run, P = cat.play, L = seg(cat.seg), first = !R.steps; let slack = [0, 0];
+  const off = !P || P.end || cat.goalVer !== S.goalVer; if (off) R.pull = true;   // it was taken from him, or he is called: he pulls up
+  if (R.pull) { R.out = 'skid'; R.to = clamp(R.x + R.dir * PULL_UP * S.size, L.x0, L.x1); }
+  if (!off && !P.meet) {
+    const to = runTo(P, R.out === 'pounce' ? 'pounce' : 'stand');
+    if (to && (to[0] + R.dir * to[2] - R.x) * R.dir > 0 && !(R.pull && (to[0] - R.to) * R.dir > 0)) { R.to = clamp(to[0], L.x0, L.x1); slack = R.pull ? slack : [to[1] / S.size, to[2] / S.size]; }   // pulling up too he stops short of it, but never runs on to it
   }
-  R.i = cat.i; cat.fx = R.x;
-  if (cat.i === c.takeoff) squash(-0.05); else if (cat.i === c.landing) squash(0.07);
-  if (R.n <= 1 && cat.i >= RUN_LEAVE[R.out]) joinStep();
+  const met = P && P.meet && !R.pull && R.plan;   // to be there on time he keeps to the run he set out on
+  const p = met ? { ...met, n: met.n - 1, halves: met.halves.slice(1) } : planRun({ D: Math.max(0, (R.to - R.x) * R.dir) / S.size, v: R.v, half: R.half, out: R.out, top: R.top, phase: R.phase, at: R.at, slack });
+  R.plan = p;
+  const [h, then] = p.halves; if (!met) h.len = Math.max(unlike(R.log.halves, h.len), STRIDE_LEAST * R.v * h.ms / 1000);
+  const v1 = then ? (h.v + then.v) / 2 * p.f : h.v * p.f;
+  R.steps = halfSteps(S.size / V.k, C.run.halves[R.half], { len: h.len, ms: h.ms, v0: Math.max(0.2, R.v), v1: Math.max(0.2, v1) }, first && R.from < C.run.lead.from ? R.from : 0);
+  if (first) R.steps.unshift(...leadSteps(R.from));
+  Object.assign(R, { k: 0, lift: Math.min(1.2, h.len), v: v1, last: p.n === 1, at: R.at + 1 });
+  R.log.halves.push({ half: R.half, len: h.len, ms: h.ms });
+}
+function runBeat() {
+  const R = cat.run;
+  if (cat.clip === 'brake') { if (R.k != null) R.x += R.dir * R.steps[R.k].go * S.size; R.k = cat.i; cat.fx = R.x; return void joinStep(); }
+  if (!R.steps) nextHalf();
+  else {
+    R.x += R.dir * R.steps[R.k].go * S.size; cat.fx = R.x;
+    if (++R.k >= R.steps.length) {
+      if (R.last) {
+        if (R.out === 'skid') { R.steps = skidSteps(C.brake.frames.length, C.brake.slide, clamp((R.to - R.x) * R.dir / S.size, 0.6 * skidLen(R.v), 1.3 * skidLen(R.v)), SKID_MS); R.k = null; squash(0.08); return play('brake'); }
+        cat.i = R.steps[R.k - 1].i; if (joinStep() || cat.run !== R) return;
+        R.pull = true;   // nothing to spring at after all
+      }
+      R.half ^= 1; nextHalf(); squash(R.half ? 0.03 : 0.045);
+    }
+  }
+  cat.i = R.steps[R.k].i;
 }
 function updateRun() {
-  const R = cat.run, c = C.run, f = clamp(cat.acc / frameMs(), 0, 1), u = (cat.i - c.takeoff + f) / (c.landing - c.takeoff);
-  cat.fx = R.x + R.dir * R.px * runW(cat.i) * f;
-  if (u > 0 && u < 1) cat.fy -= 4 * RUN_H * S.size * u * (1 - u);
+  const R = cat.run, q = R.steps[R.k], f = clamp(cat.acc / frameMs(), 0, 1), was = R.k && R.steps[R.k - 1].air;
+  cat.fx = R.x + R.dir * q.go * S.size * f;
+  if (q.air) cat.fy -= RUN_LIFT * R.lift * S.size * Math.sin(Math.PI * (was + (q.air - was) * f)) * (R.half ? 1 : 0.5);
 }
 // ---- the pounce's pace. Drawn evenly it hung 0.45 s over the floor for a hop a seventh of his height, about twice what a
 // fall that low takes, and that float is half of what read as ceremony: the wind-up at WINDUP_X, in the air POUNCE_AIR_X,
@@ -1287,14 +1316,19 @@ function batContact() {
 function playBack(name) { if (ask) return; const L = C[name].frames.length - 1; play(name, L); cat.back = true; }
 // the pounce: from his anchor now to where the paw tip comes down at pawX (page px), within his reach
 function pounceReach(stretch = 1) { const c = C['ball-pounce'], minT = (c.tip[c.plant] - c.tip[c.pinLandingFrame]) * V.k; return [minT, minT + c.width * V.k * stretch]; }
+/** a spring from x with his paws coming down at pawX: { T: its travel, x38: where he is once it is pinned, xp: as his paws plant } */
+function landing(pawX, stretch, x) {
+  const c = C['ball-pounce'], f = cat.facing, tp = c.tip[c.pinLandingFrame], L = seg(cat.seg), [minT, maxT] = pounceReach(stretch);
+  const T = clamp((pawX - f * (tp - REFX) * V.k - x) * f, minT, maxT);
+  let x38 = x + f * T; if (L) x38 = clamp(x38, L.x0 - 0.3 * S.size, L.x1 + 0.3 * S.size);
+  return { T, x38, xp: x38 - f * (c.tip[c.plant] - tp) * V.k };
+}
 function startPounce(pawX, stretch = 1) {
   if (!can('ball-pounce')) return;
   joinShift('ball-pounce');
-  const c = C['ball-pounce'], f = cat.facing, tp = c.tip[c.pinLandingFrame], L = seg(cat.seg), [minT, maxT] = pounceReach(stretch);
-  const T = clamp((pawX - f * (tp - REFX) * V.k - cat.fx) * f, minT, maxT);
-  let x38 = cat.fx + f * T; if (L) x38 = clamp(x38, L.x0 - 0.3 * S.size, L.x1 + 0.3 * S.size);
+  const c = C['ball-pounce'], f = cat.facing, tp = c.tip[c.pinLandingFrame], { T, x38, xp } = landing(pawX, stretch, cat.fx);
   if (cat.play && cat.play.mode === 'plane' && plane) plane.under = true;
-  cat.pounce = { phase: 'pre', seg: cat.seg, x38, xp: x38 - f * (c.tip[c.plant] - tp) * V.k, H: POUNCE_H * S.size * HR * clamp(0.6 + T / (1.6 * S.size), 0.7, 1.5) };
+  cat.pounce = { phase: 'pre', seg: cat.seg, x38, xp, H: POUNCE_H * S.size * HR * clamp(0.6 + T / (1.6 * S.size), 0.7, 1.5) };
   S.pounces.push({ mode: cat.play && cat.play.mode, t: Math.round(S.simT), from: Math.round(cat.fx), to: Math.round(x38), pawAt: Math.round(x38 + f * (tp - REFX) * V.k), want: Math.round(pawX), travel: Math.round(T) });
   if (S.pounces.length > 100) S.pounces.shift();
   play('ball-pounce');
@@ -1704,16 +1738,25 @@ function drawPlanes(air) {
   }
   ctx.globalAlpha = 1;
 }
-/** from a toy's spot to where he wants to be when he springs at it: within his reach, not always the same way into it */
-function runTo(P) {
-  const want = chaseX(P); if (want == null) return null;
-  const c = C['ball-pounce'], off = (c.tip[c.pinLandingFrame] - REFX) * V.k, [minT, maxT] = pounceReach(P.mode === 'plane' ? PLANE_REACH : 1);
-  P.short = P.short || rr(0.3, 0.75); return want - cat.facing * (off + minT + (maxT - minT) * P.short);
+// from a toy's spot to where he wants to be when he springs at it: [the best spot, how much less and how much more of a run
+// will do as well (page px)]. SPRING_AT: the share of his reach he leaves for the spring. From a stand it may be a short hop;
+// out of a run it is a long one, or he would lose most of his speed as he leaves the floor (12-21: 6 heights/s in, 2 out)
+const SPRING_AT = { pounce: [0.62, 1], stand: [0.1, 0.9] };
+function runTo(P, out = P.spring ? 'pounce' : 'stand') {
+  let want = chaseX(P); if (want == null) return null;
+  const c = C['ball-pounce'], off = (c.tip[c.pinLandingFrame] - REFX) * V.k, [minT, maxT] = pounceReach(P.mode === 'plane' ? PLANE_REACH : 1), [lo, hi] = SPRING_AT[out], w = maxT - minT;
+  P.short = P.short || rr(0.25, 0.75); const at = lo + (hi - lo) * P.short, on = out === 'pounce' ? RUN_ON * V.k : 0;   // on: the step the join into the spring takes
+  // springing out of the run at a ball that still moves: at where it will be as his paws come down, not where it ends up
+  if (P.mode === 'ball' && out === 'pounce' && (ball.v || ball.air)) for (let n = 0; n < 2; n++) {
+    const D = Math.max(0, (want - cat.fx) * cat.facing - off - minT - w * at - on) / S.size, R = cat.run, q = ballAhead(runTime({ D, v: R ? R.v : RUN_V, half: R ? R.half : 1, out }) + plantMs());
+    if (q.h <= 1.5 * ballR()) want = ballPawX(q.x);
+  }
+  return [want - cat.facing * (off + minT + w * at + on), w * (at - hi), w * (at - lo)];
 }
 /** his paws' target if he springs at it now, or null when it will not be within his reach by then */
 function aimNow(P) {
   const ms = plantMs(), at = P.mode === 'ball' ? ballAhead(ms) : planeAhead(ms), x = P.mode === 'ball' ? ballPawX(at.x) : planePawX(at.x);
-  const c = C['ball-pounce'], off = (c.tip[c.pinLandingFrame] - REFX) * V.k, [minT, maxT] = pounceReach(P.mode === 'plane' ? PLANE_REACH : 1), T = (x - cat.fx) * cat.facing - off;
+  const c = C['ball-pounce'], off = (c.tip[c.pinLandingFrame] - REFX) * V.k, [minT, maxT] = pounceReach(P.mode === 'plane' ? PLANE_REACH : 1), T = (x - cat.fx - joinDx('ball-pounce')) * cat.facing - off;
   return at.h <= (P.mode === 'ball' ? 1.5 * ballR() : PLANE_PIN_H * S.size) && T >= minT - 2 && T <= maxT ? x : null;
 }
 // the x he goes after in a chase (the ball, the plane once it is down), or null
@@ -1749,11 +1792,11 @@ function playDecide(hub, from) {
 }
 // his paws down on it: it got away under them, so after it, from low when it is within one more spring; or he has it
 function pinDecide(P) {
-  if (P.again && P.mode === 'ball' && ball && !ball.held && !ball.ceil && can('ball-pounce') && ask) {
-    const x = aimNow(P); if (x != null) { approach(P); P.phase = 'pounce'; return startPounce(x); }
+  if (P.again && P.mode === 'ball' && ball && !ball.held && !ball.ceil && can('ball-pounce') && ask && (P.row || 0) < 1) {   // twice on end, then he goes after it another way
+    const x = aimNow(P); if (x != null) { approach(P); P.phase = 'pounce'; P.row = 1; return startPounce(x); }
   }
   if (ask && !P.again) return;   // his: he stays on it to the clip's end
-  return play('pounce-to-ss');
+  P.row = 0; return play('pounce-to-ss');
 }
 function sitDecide(P, from) {
   if (from === 'pounce-to-ss') {   // sat up by it (or where the lure was): he idles here now
@@ -1779,7 +1822,7 @@ function sitDecide(P, from) {
 // straight out of the run at it
 function standDecide(P, hub, from) {
   if (hub === 'UP' && !P.again) return;
-  if (from === 'launch') { const x = runTo(P); if (x == null) { if (ask) return; } else return startDash(x, P.spring ? 'pounce' : 'stand'); }
+  if (from === 'launch') { const to = runTo(P); if (!to) { if (ask) return; } else return startDash(to[0], P.spring ? 'pounce' : 'stand'); }
   if (P.mode === 'plane' && P.high) {
     const s = plane ? -plane.nd : 0, F = plane && plane.phase === 'fly' && plane.fly, u = F ? flightUAtX(F, clapPoint(cat.fx, s)[0]) : null;
     if (u != null && flightT(u) > F.prog + 0.04) {
@@ -1810,24 +1853,31 @@ function standDecide(P, hub, from) {
     P.turns = (P.turns || 0) + 1; return play('ws-turn');
   }
   if (D < 0.2 * S.size && (P.turns || 0) < 4) { if (!can('ws-turn')) return; again(); P.turns = (P.turns || 0) + 1; return play('ws-turn'); }   // behind him: face it
+  if (from === 'run' && toy && P.spring && can('ball-pounce')) {   // straight out of the run, when it will be within reach as his paws come down, wherever it ends up
+    const x = aimNow(P), late = P.mode === 'plane' && plane.phase === 'fly' ? planeLowIn() - plantMs() : 0;
+    if (x != null && late < 60 && springSpeed(x, P) >= SPRING_KEEPS * runSpeed()) { P.phase = 'pounce'; P.air = P.mode === 'plane' && plane.phase === 'fly'; return startPounce(x, P.mode === 'plane' ? PLANE_REACH : 1); }
+  }
   if (T > maxT && toy && (P.dashes || 0) < 5 && planeSoon(P, T)) {   // beyond one spring: at a run
     if (!can('run')) return;
     again(); P.dashes = (P.dashes || 0) + 1; P.short = 0;
-    return startDash(runTo(P), P.spring ? 'pounce' : 'stand');
+    return startDash(runTo(P)[0], P.spring ? 'pounce' : 'stand');
   }
-  if (from === 'run' && toy && P.spring && can('ball-pounce')) {   // straight out of the run
-    const x = aimNow(P), late = P.mode === 'plane' && plane.phase === 'fly' ? planeLowIn() - plantMs() : 0;
-    if (x != null && late < 60) { P.phase = 'pounce'; P.air = P.mode === 'plane' && plane.phase === 'fly'; return startPounce(x, P.mode === 'plane' ? PLANE_REACH : 1); }
-  }
-  if (!can('ws-to-crouch') || (from === 'run' && ask && cat.i < RUN_LEAVE.stand)) return;
+  if (!can('ws-to-crouch') || (from === 'run' && cat.run.out !== 'down')) return;   // at speed: he brakes first
   again(); P.phase = 'crouch'; P.downAt = S.simT; return play('ws-to-crouch');
 }
+// what a spring out of the run, now, at pawX would go on at, and what he runs at as he leaves (heights/s): over the way he
+// really makes in the air, from the join's step to his paws' planting (the rest of the clip's way his back end comes up)
+function springSpeed(pawX, P) {
+  const c = C['ball-pounce'], x0 = cat.fx + joinDx('ball-pounce'), { xp } = landing(pawX, P.mode === 'plane' ? PLANE_REACH : 1, x0);
+  return (xp - x0) * cat.facing / S.size / pounceTime(Math.max(entryOf('ball-pounce'), c.takeoffFrame), c.plant) * 1000;
+}
+function runSpeed() { const q = cat.run.steps.slice(-3); return q.reduce((n, s) => n + s.go, 0) / q.reduce((n, s) => n + s.ms, 0) * 1000; }
 /** where to spring from, running at a high pass now, so that his paws meet it: null when no run fits its flight */
 function meetHigh(F) {
-  const L = seg(cat.seg), clap = clapMs(3); let best = null;
+  const L = seg(cat.seg), [at, on] = C.run.joins[0][2]['leap-catch'], clap = clapMs(at); let best = null;
   for (let d = 0.8; d <= 3; d += 0.1) {
     const x = cat.fx + cat.facing * d * S.size; if (x < L.x0 || x > L.x1) break;
-    const u = flightUAtX(F, clapPoint(x)[0]); if (u == null) break;
+    const u = flightUAtX(F, clapPoint(x + cat.facing * on * V.k)[0]); if (u == null) break;
     const off = (flightT(u) - F.prog) * F.dur + (1 - (F.pace == null ? 1 : F.pace)) * PLANE_PACE_MS - runMs(d * S.size, 'pounce') - clap; if (!best || Math.abs(off) < Math.abs(best.off)) best = { x, off };
   }
   return best && Math.abs(best.off) < 45 ? best.x : null;
@@ -2502,7 +2552,7 @@ function advance(dt) {
   updatePlane(dt);
   if (cat.wall && cat.wall.drop && cat.wall.drop.air) updateDrop();
   if (cat.seg && !cat.fade) { const s = seg(cat.seg); if (s) cat.fy = s.y; }
-  if (cat.run && cat.clip === 'run') updateRun();
+  if (running()) updateRun();
 }
 // the work area or his size changed (Dock, display, the size setting): everything keeps its place along the floor (as a
 // share of its width); off the floor (the wall, the bar, mid-air) he lets go and sits on the floor where he was

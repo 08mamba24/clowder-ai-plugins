@@ -163,16 +163,16 @@
     ]
   },
   "livingWorld": {
-    "package": "宪宪 小导演 (director) world, desktop atlases: his frames, the draft sheet, the paper ball and the paper plane",
-    "builder": "cat-cafe .cat-cafe/evidence/f336-production/20261201-page-stage/build_director.py, then export_director_skin.py (with pack_director_props.py)",
+    "package": "宪宪 小导演 (director) world, desktop atlases: his frames, the draft sheet, the paper ball, the paper plane, his gallop and brake",
+    "builder": "cat-cafe .cat-cafe/evidence/f336-production/20261201-page-stage/build_director.py, then export_director_skin.py (with pack_director_props.py and pack_director_gallop.py)",
     "command": "python3 -I build_director.py; python3 -I export_director_skin.py <output directory>",
     "scale": 0.45,
-    "reproduction": "export_director_skin.py exports build_director.py's director-world.js as world.json beside its three atlases and packs 奶盖's three paper-plane props into director-props.webp; run into an empty directory it reproduces these five files byte for byte; then scripts/weave-joins.mjs in this package adds the run, the launch and the joins to world.json",
+    "reproduction": "export_director_skin.py exports build_director.py's director-world.js as world.json beside its three atlases and packs 奶盖's three paper-plane props into director-props.webp and his gallop and brake into director-gallop.webp; run into an empty directory it reproduces these six files byte for byte; then scripts/weave-joins.mjs in this package adds the run, the launch, the brake and the joins to world.json",
     "creator": "opus55",
     "files": [
       {
         "destination": "assets/skins/xianxian-director/world.json",
-        "sha256": "301dd37ebdeea7dd729b6afeb9038c9c1bd35b0486a9afef49d28ba4badddd6f"
+        "sha256": "4399491fed6ff2904d16cfb400bcbbb4ebc814a3bc1ad0029c3784dfac9da2c4"
       },
       {
         "destination": "assets/skins/xianxian-director/director-atlas-0.webp",
@@ -189,6 +189,10 @@
       {
         "destination": "assets/skins/xianxian-director/director-props.webp",
         "sha256": "97abc374dc72452049eb9c0b169db711b863ec5d51b93c86d8eabbe92c9035c2"
+      },
+      {
+        "destination": "assets/skins/xianxian-director/director-gallop.webp",
+        "sha256": "b948b87d45e0a4547b9ee5138c84ed49e0d31aec52d215852e41c745983454cc"
       }
     ]
   }

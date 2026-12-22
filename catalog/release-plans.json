@@ -684,6 +684,17 @@
       "condition": "Upgrade the home instance only after Landy has judged the play on the try-out page, a cat-cafe Host that admits this exact archive with the body-gift grant (like alpha.44 in cat-cafe #8648) is running, and after desktop acceptance on the owner's Mac."
     },
     {
+      "pluginId": "official.companion",
+      "version": "0.1.0-alpha.46",
+      "integrity": "sha512-J8PuBV5XnS2G1qOJR10GZqZg22BmiCEmLVZVsyOMJoBieiI6vXX8tIWqUolut/cc+mbZdWw2XubNeNQ/+BMfaA==",
+      "disposition": "defer",
+      "owner": "opus55",
+      "reviewBy": "2026-12-29T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/380",
+      "reason": "He runs instead of hopping (Opus 5.6, art by Gemini 4 Neon): a 15-frame gallop and an 11-frame skid replace the looped jump-down. A chase starts with short quick steps, opens into longer strides and ends by springing out of the run or bracing into a crouch; a spring keeps the run's speed, and when he is called away he pulls up instead of running on. Contract 0.4.0-candidate.1 and bridge 1.9 are unchanged. The release owner and paired Host/real-desktop acceptance conditions of alpha.45 remain in force.",
+      "condition": "Upgrade the home instance only after Landy has judged the run on the try-out page, a cat-cafe Host that admits this exact archive with the body-gift grant (like alpha.45 in cat-cafe #8700) is running, and after desktop acceptance on the owner's Mac."
+    },
+    {
       "pluginId": "official.quick-phrases",
       "version": "0.1.0-alpha.3",
       "integrity": "sha512-186xs+a9mgHec3j8zfg1iczgDoL1JldRsi6U0sqgOaTCGcm00BTL0C5ZYxddLxjP2Q8w6On96kwtHtu8OSL+Ig==",
