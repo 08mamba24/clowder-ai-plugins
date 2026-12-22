@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { chmod, mkdtemp, mkdir, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod, link, lstat, mkdtemp, mkdir, readdir, readFile, realpath, rm, stat, symlink, writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { test } from 'node:test';
@@ -136,6 +138,22 @@ async function refusedLaunch(child) {
   return (await Array.fromAsync(child.exit))[0].code;
 }
 
+// POSIX always keeps a view alias as a symlink, and so does Windows when the account may create one.
+// Otherwise the product falls back to an NTFS hard link, and a fixture that needs a symlink cannot be built.
+const symlinks = await (async () => {
+  const root = await mkdtemp(join(tmpdir(), 'agy-planned-helper-symlink-probe-'));
+  try {
+    await symlink(join(root, 'absent'), join(root, 'link'));
+    return true;
+  } catch (error) {
+    if (['EPERM', 'EACCES', 'UNKNOWN'].includes(error.code)) return false;
+    throw error;
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+})();
+const needsSymlinks = symlinks ? false : 'file symlinks need a privilege this account lacks';
+
 test('signed CLI helper stages real native files, binds frozen input and resumes the same conversation', {
   skip: process.platform === 'darwin' ? 'macOS keychain preparation has its own isolated contract' : false,
   timeout: 20_000,
@@ -236,6 +254,7 @@ test('signed CLI helper accepts the unified token file of a managed account', { 
 
 test('signed CLI helper rejects a linked unified token instead of falling back to the legacy file', {
   timeout: 20_000,
+  skip: needsSymlinks,
 }, async (t) => {
   const { launch } = await nativeFixture(t, {
     managed: true, readOnly: false,
@@ -310,8 +329,15 @@ test('signed CLI helper does not judge the other credential by its payload', { t
 
 test('signed CLI helper refuses a managed account whose other credential is unsafe', { timeout: 20_000 }, async (t) => {
   const unsafe = [
-    ['linked', async ({ profileHome, credentialHome }) =>
-      symlink(join(profileHome, tokenRelativePath), join(credentialHome, tokenRelativePath))],
+    // An entry that leads into another directory.
+    ...(symlinks
+      ? [['linked', async ({ profileHome, credentialHome }) =>
+        symlink(join(profileHome, tokenRelativePath), join(credentialHome, tokenRelativePath))]]
+      : []),
+    // A second name for the credential outside the view. Where Windows keeps an alias as a hard link,
+    // this is what an unsafe credential looks like.
+    ['hard-linked', async ({ root, credentialHome }) =>
+      link(join(credentialHome, tokenRelativePath), join(root, 'outside-alias'))],
     ...(process.platform === 'win32'
       ? []
       : [['world-readable', async ({ credentialHome }) => chmod(join(credentialHome, tokenRelativePath), 0o644)]]),
@@ -354,7 +380,7 @@ test('signed CLI helper retires the alias of a credential that is no longer the 
   assert.equal(proof.selectedAccount, false);
 });
 
-test('signed CLI helper retires that alias after its credential has left the account', {
+test('signed CLI helper retires a symlinked alias after its credential has left the account, or refuses a hard-linked one', {
   timeout: 20_000,
 }, async (t) => {
   const { launch, credentialHome } = await nativeFixture(t, { managed: true, readOnly: false });
@@ -362,10 +388,23 @@ test('signed CLI helper retires that alias after its credential has left the acc
   assert.deepEqual((await Array.fromAsync(runAgyNativeProcess(first.child, {}, t.signal, () => {}))).at(-1), {
     kind: 'exit', code: 0,
   });
+  const firstProof = JSON.parse(await readFile(join(first.runHome, 'native-proof.json'), 'utf8'));
+  const view = dirname(firstProof.viewToken);
+  const staleAlias = join(view, legacyName);
+  // The alias the platform keeps: a symlink, or a hard link where Windows runs without the symlink privilege.
+  const hardLinked = !(await lstat(staleAlias)).isSymbolicLink();
   // The older login is removed; only the newer CLI's sign-in is left.
   await rm(join(credentialHome, tokenRelativePath));
   await writeFile(join(credentialHome, unifiedTokenRelativePath), credential('fixture-selected-account'), { mode: 0o600 });
   const second = await launch('turn', 'fixture-conversation');
+  if (hardLinked) {
+    // The alias still holds the old credential and nothing in the account can vouch for it, so it is not
+    // this view's to remove: the launch is refused and the alias stays as it was.
+    assert.equal(await refusedLaunch(second.child), 1);
+    assert.equal(await readFile(staleAlias, 'utf8'), credential('fixture-selected-account'));
+    return;
+  }
+  // A dangling link is retired, as it was when the account still held the other file.
   assert.deepEqual((await Array.fromAsync(runAgyNativeProcess(second.child, {}, t.signal, () => {}))).at(-1), {
     kind: 'exit', code: 0,
   });
@@ -442,11 +481,19 @@ test('signed CLI helper admits only the directory that holds the turn\'s staged 
       assert.equal(await refusedLaunch(refused.child), 1, `${mode}: ${layout}`);
     }
   }
-  // Refused: a linked copy.
-  const linked = await launch('turn', undefined, undefined, () => ({ messageImagePaths: staged.files }), async (paths) => {
-    await stage('dedicated')(paths);
-    await rm(staged.files[0]);
-    await symlink(staged.files[1], staged.files[0]);
+});
+
+test('signed CLI helper refuses a staged image that is a link', { timeout: 30_000, skip: needsSymlinks }, async (t) => {
+  const { launch } = await nativeFixture(t, { managed: true, readOnly: false });
+  let files;
+  const linked = await launch('turn', undefined, undefined, () => ({ messageImagePaths: files }), async ({ runHome }) => {
+    // The Host stages its verified copies under the run home, which also holds the helper input.
+    const directory = join(runHome, 'message-images');
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    files = ['0.png', '1.jpg'].map((name) => join(directory, name));
+    await Promise.all(files.map((file) => writeFile(file, 'fixture-' + basename(file))));
+    await rm(files[0]);
+    await symlink(files[1], files[0]);
   });
   assert.equal(await refusedLaunch(linked.child), 1);
 });

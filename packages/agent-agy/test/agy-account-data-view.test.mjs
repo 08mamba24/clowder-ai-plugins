@@ -7,35 +7,66 @@ import {
   readFileSync,
   readdirSync,
   readlinkSync,
-  realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import {
   AGY_OAUTH_FILES,
   prepareAgyAccountDataView,
   retireAgyOAuthAlias,
 } from '../src/native-cli/agy-account-data-view.ts';
+import {
+  canonicalWin32Path,
+  createWin32PrivateDirectory,
+} from '../src/native-cli/native-file-security.ts';
 
 // The persistent view of a managed account must hold the one credential the Host selected and nothing
 // else. Every fixture here is an inert payload; no credential material is involved.
 const [unified, legacy] = AGY_OAUTH_FILES;
 const payload = (account) =>
   JSON.stringify({ auth_method: 'consumer', token: { access_token: `fixture-${account}`, expiry: '2100-01-01T00:00:00Z' } });
-const needsSymlinks = process.platform === 'win32' ? 'file symlinks need a privilege non-admin Windows lacks' : false;
+
+// POSIX always keeps a view alias as a symlink, and so does Windows when the account may create one.
+// Otherwise the product falls back to an NTFS hard link; that fallback is reached below through its seam.
+const symlinks = (() => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-account-view-probe-'));
+  try {
+    symlinkSync(join(root, 'absent'), join(root, 'link'));
+    return true;
+  } catch (error) {
+    if (['EPERM', 'EACCES', 'UNKNOWN'].includes(error.code)) return false;
+    throw error;
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+})();
+const needsSymlinks = symlinks ? false : 'file symlinks need a privilege this account lacks';
+
+/** One file under two names, whether the alias is a symlink or a hard link. */
+function sameFile(left, right) {
+  const [a, b] = [statSync(left, { bigint: true }), statSync(right, { bigint: true })];
+  assert.deepEqual([a.dev, a.ino], [b.dev, b.ino]);
+}
 
 function fixture(t) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'agy-account-view-')));
+  // The product records an alias target as the account's canonical path, so the fixture names its files
+  // the same way.
+  const root = canonicalWin32Path(mkdtempSync(join(tmpdir(), 'agy-account-view-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const profileHome = join(root, 'profile');
   const credentialHome = join(root, 'account');
   const cli = join(credentialHome, '.gemini', 'antigravity-cli');
-  for (const directory of [profileHome, credentialHome, join(credentialHome, '.gemini'), cli])
-    mkdirSync(directory, { mode: 0o700 });
+  // Private the way the Host makes an account: a POSIX mode, or a private ACL on Windows, where a POSIX
+  // mode does not keep other users out and the product checks the ACL instead.
+  for (const directory of [profileHome, credentialHome, join(credentialHome, '.gemini'), cli]) {
+    if (process.platform === 'win32') createWin32PrivateDirectory(directory);
+    else mkdirSync(directory, { mode: 0o700 });
+  }
   return {
     root,
     cli,
@@ -51,7 +82,10 @@ test('before the first sign-in every credential name leads into the account', { 
   const { cli, view, names } = fixture(t);
   const viewHome = view();
   assert.deepEqual(names(viewHome), [...AGY_OAUTH_FILES].sort());
-  for (const fileName of AGY_OAUTH_FILES) assert.equal(readlinkSync(join(viewHome, fileName)), join(cli, fileName));
+  for (const fileName of AGY_OAUTH_FILES) {
+    assert.ok(lstatSync(join(viewHome, fileName)).isSymbolicLink());
+    assert.equal(resolve(readlinkSync(join(viewHome, fileName))), join(cli, fileName));
+  }
 });
 
 test('an alias of the other name is retired once the account holds only the preferred file', { skip: needsSymlinks }, (t) => {
@@ -61,7 +95,7 @@ test('an alias of the other name is retired once the account holds only the pref
   write(unified);
   const viewHome = view();
   assert.deepEqual(names(viewHome), [unified]);
-  assert.equal(realpathSync(join(viewHome, unified)), join(cli, unified));
+  sameFile(join(viewHome, unified), join(cli, unified));
 });
 
 test('the dangling alias of the name that is not the preferred one is retired when an older login is the only one', {
@@ -92,7 +126,7 @@ test('an entry under the other name that is not this view\'s own link refuses th
   // A link that leads somewhere else than the account's file for that name.
   symlinkSync(outside, join(viewHome, legacy));
   assert.throws(() => view(), /agy_account_view_link_changed/);
-  assert.equal(readlinkSync(join(viewHome, legacy)), outside);
+  assert.equal(resolve(readlinkSync(join(viewHome, legacy))), outside);
 });
 
 test('a hard-linked alias is retired while the account still holds the file it was linked to', (t) => {
@@ -137,7 +171,8 @@ test('under the Windows hard-link fallback the preferred file is aliased as a ha
   write(unified);
   const viewHome = view({ forceWin32HardlinkFallback: true });
   assert.deepEqual(names(viewHome), [unified]);
-  assert.equal(lstatSync(join(viewHome, unified)).ino, lstatSync(join(cli, unified)).ino);
+  assert.ok(lstatSync(join(viewHome, unified)).isFile() && !lstatSync(join(viewHome, unified)).isSymbolicLink());
+  sameFile(join(viewHome, unified), join(cli, unified));
 });
 
 test('under the Windows hard-link fallback a leftover under the other name refuses the account', (t) => {
