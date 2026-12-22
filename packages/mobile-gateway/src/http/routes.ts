@@ -30,6 +30,7 @@ import { serveSpeech } from './speech.js';
 import { createChoiceRoutes } from './choice-routes.js';
 import { createMemoryRoutes } from './memory-routes.js';
 import { createTodoRoutes } from './todo-routes.js';
+import { createWidgetRoutes } from './widget-routes.js';
 import { createWorksRoutes } from './works-routes.js';
 import {
   buildQuoteContextAttachment,
@@ -695,6 +696,7 @@ export function createRoutes(s: RouteServices) {
   const todo = createTodoRoutes(s, { requireNotRevoked });
   const memory = createMemoryRoutes(s);
   const choice = createChoiceRoutes(s, requireConversation);
+  const widget = createWidgetRoutes(s, requireConversation);
 
   function decodeSegment(raw: string): string {
     try {
@@ -896,6 +898,11 @@ export function createRoutes(s: RouteServices) {
       const body = s.sync.presenter().group(id);
       if (!body) throw new HttpError(404, 'group_not_found', 'No such group');
       return sendJson(res, 200, body);
+    }
+    const widgetMatch = path.match(/^\/v1\/conversations\/([^/]+)\/messages\/([^/]+)\/widgets\/([^/]+)$/);
+    if (widgetMatch) {
+      if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
+      return widget.read(decodeSegment(widgetMatch[1]!), decodeSegment(widgetMatch[2]!), decodeSegment(widgetMatch[3]!), res);
     }
     const blockState = path.match(/^\/v1\/conversations\/([^/]+)\/messages\/([^/]+)\/block-state$/);
     if (blockState) {

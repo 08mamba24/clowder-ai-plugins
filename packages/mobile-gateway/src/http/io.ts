@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { MAX_BODY_BYTES } from '../constants.js';
-import { UpstreamError } from '../upstream/http.js';
+import { type RawResponse, UpstreamError } from '../upstream/http.js';
 
 export class HttpError extends Error {
   constructor(
@@ -88,4 +88,56 @@ export function bearer(req: IncomingMessage): string | null {
   const header = req.headers.authorization;
   const match = typeof header === 'string' ? header.match(/^Bearer\s+(\S+)$/i) : null;
   return match?.[1] ?? null;
+}
+
+/** Safe single-segment id validator: non-empty, no slashes, traversal, or control characters. */
+const CONTROL_OR_SLASH = /[\r\n\0/\\]/;
+
+export function safeId(raw: string, label: string, max = 600): string {
+  const value = str(raw, max)?.trim();
+  if (!value || value === '.' || value === '..' || CONTROL_OR_SLASH.test(value)) {
+    throw new HttpError(400, 'bad_request', `Invalid ${label}`);
+  }
+  return value;
+}
+
+/** A host answer passed through as it is: 4xx and 503 unchanged, any other 5xx as `502 upstream_error`. */
+export function sendUpstreamRaw(res: ServerResponse, upstreamRes: RawResponse, options: { passCacheHeaders?: boolean } = {}): void {
+  if (res.headersSent) {
+    res.end();
+    return;
+  }
+  const etag = typeof upstreamRes.headers.etag === 'string' ? upstreamRes.headers.etag : undefined;
+  const cacheControl =
+    options.passCacheHeaders && typeof upstreamRes.headers['cache-control'] === 'string'
+      ? upstreamRes.headers['cache-control']
+      : 'no-store';
+
+  if (upstreamRes.status === 204 || upstreamRes.status === 304) {
+    res.writeHead(upstreamRes.status, {
+      ...(options.passCacheHeaders && etag ? { etag } : {}),
+      'cache-control': cacheControl,
+    });
+    res.end();
+    return;
+  }
+
+  // Map opaque 5xx (other than 503 which carries structured codes like APPROVAL_HISTORY_PREPARING) to 502.
+  if (upstreamRes.status >= 500 && upstreamRes.status !== 503) {
+    sendError(res, 502, 'upstream_error', `Cat Café answered ${upstreamRes.status}`);
+    return;
+  }
+
+  const contentType =
+    typeof upstreamRes.headers['content-type'] === 'string' && upstreamRes.headers['content-type'].trim()
+      ? upstreamRes.headers['content-type']
+      : 'application/json; charset=utf-8';
+
+  res.writeHead(upstreamRes.status, {
+    'content-type': contentType,
+    'cache-control': cacheControl,
+    ...(options.passCacheHeaders && etag ? { etag } : {}),
+    'content-length': upstreamRes.body.length,
+  });
+  res.end(upstreamRes.body);
 }

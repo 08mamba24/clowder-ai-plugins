@@ -838,6 +838,8 @@ public enum MessageBlock: Codable, Hashable, Sendable {
     case files(Files)
     /// A choice the cat asks (see `Choices`).
     case choice(Choice)
+    /// A small HTML page the cat made (see `Widgets.swift`).
+    case widget(Widget)
     case unsupported(title: String?)
 
     public struct Work: Codable, Hashable, Sendable {
@@ -1020,6 +1022,8 @@ public enum MessageBlock: Codable, Hashable, Sendable {
             self = .files(files)
         } else if kind == "interactive", let choice = try? Choice(from: decoder), !choice.options.isEmpty {
             self = .choice(choice)
+        } else if kind == "html_widget", let widget = try? Widget(from: decoder), !widget.id.isEmpty {
+            self = .widget(widget)
         } else {
             self = .unsupported(title: try? c.decodeIfPresent(String.self, forKey: .title))
         }
@@ -1043,6 +1047,9 @@ public enum MessageBlock: Codable, Hashable, Sendable {
         case .choice(let choice):
             try c.encode("interactive", forKey: .kind)
             try choice.encode(to: encoder)
+        case .widget(let widget):
+            try c.encode("html_widget", forKey: .kind)
+            try widget.encode(to: encoder)
         case .unsupported(let title):
             try c.encode("unsupported", forKey: .kind)
             try c.encodeIfPresent(title, forKey: .title)

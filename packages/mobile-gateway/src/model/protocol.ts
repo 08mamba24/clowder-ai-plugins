@@ -239,7 +239,20 @@ export type MessageBlock =
   | { readonly kind: 'images'; readonly title?: string; readonly items: readonly ImageItem[] }
   | { readonly kind: 'files'; readonly items: readonly FileItem[] }
   | InteractiveBlock
+  | HtmlWidgetBlock
   | { readonly kind: 'unsupported'; readonly title: string };
+
+/**
+ * A small HTML page the cat made (host `RichHtmlWidgetBlock`), without its HTML: up to 500k characters each, so lists stay
+ * light and the phone reads the page when it shows the widget (`GET /v1/conversations/:id/messages/:mid/widgets/:blockId`).
+ */
+export interface HtmlWidgetBlock {
+  readonly kind: 'html_widget';
+  readonly id: string;
+  readonly title?: string;
+  /** The height the cat asked for, 50-2000 px (the web shows at most 720 before 「展开完整内容」). */
+  readonly height?: number;
+}
 
 /**
  * A choice the cat asks the owner (host `RichInteractiveBlock`), passed through as the host validates it. The phone answers

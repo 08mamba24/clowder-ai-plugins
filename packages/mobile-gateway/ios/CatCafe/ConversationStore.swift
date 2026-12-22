@@ -323,6 +323,8 @@ final class ConversationStore: TodoMentionReplySender {
     let memoryReads = MatterWriteReads()
     /// Choices answered from this phone, until the host's own block state arrives (see ChoiceViews).
     let choiceAnswers = ChoiceAnswers()
+    /// HTML widget pages read in this conversation, and their heights (see HtmlWidgetView).
+    let widgetPages = WidgetPageCache()
 
     var rows: [ConversationRow] { rows(memoryLayout) }
 

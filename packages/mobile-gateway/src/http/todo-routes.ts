@@ -1,13 +1,11 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { DeviceRecord } from '../pairing/devices.js';
 import type { RawResponse } from '../upstream/http.js';
-import { HttpError, readJson, sendError, str } from './io.js';
+import { HttpError, readJson, safeId, sendUpstreamRaw } from './io.js';
 import type { RouteServices } from './routes.js';
 
 /** Matches Cat Café host bodyLimit for batch owner-attention actions (`domains/attention/routes.ts`). */
 const ATTENTION_ACTION_MAX_BYTES = 2 * 1024 * 1024;
-/** Safe single-segment id validator: non-empty, no slashes, traversal, or control characters. */
-const CONTROL_OR_SLASH = /[\r\n\0/\\]/;
 
 const ITEM_ATTEMPT_PARAMS = new Set(['intent', 'decisionId', 'selectedDraftIds', 'decisionDigest', 'operationId']);
 const SETTLED_PAGE_PARAMS = new Set(['limit', 'cursor', 'producer', 'resolution']);
@@ -19,14 +17,6 @@ export interface TodoRouteGuards {
   readonly requireNotRevoked: (device: DeviceRecord) => void;
 }
 
-export function safeId(raw: string, label: string, max = 600): string {
-  const value = str(raw, max)?.trim();
-  if (!value || value === '.' || value === '..' || CONTROL_OR_SLASH.test(value)) {
-    throw new HttpError(400, 'bad_request', `Invalid ${label}`);
-  }
-  return value;
-}
-
 function pickAllowedQuery(url: URL, allowed: ReadonlySet<string>): string {
   const out = new URLSearchParams();
   for (const [key, value] of url.searchParams.entries()) {
@@ -35,46 +25,6 @@ function pickAllowedQuery(url: URL, allowed: ReadonlySet<string>): string {
   }
   const encoded = out.toString();
   return encoded ? `?${encoded}` : '';
-}
-
-export function sendUpstreamRaw(res: ServerResponse, upstreamRes: RawResponse, options: { passCacheHeaders?: boolean } = {}): void {
-  if (res.headersSent) {
-    res.end();
-    return;
-  }
-  const etag = typeof upstreamRes.headers.etag === 'string' ? upstreamRes.headers.etag : undefined;
-  const cacheControl =
-    options.passCacheHeaders && typeof upstreamRes.headers['cache-control'] === 'string'
-      ? upstreamRes.headers['cache-control']
-      : 'no-store';
-
-  if (upstreamRes.status === 204 || upstreamRes.status === 304) {
-    res.writeHead(upstreamRes.status, {
-      ...(options.passCacheHeaders && etag ? { etag } : {}),
-      'cache-control': cacheControl,
-    });
-    res.end();
-    return;
-  }
-
-  // Map opaque 5xx (other than 503 which carries structured codes like APPROVAL_HISTORY_PREPARING) to 502.
-  if (upstreamRes.status >= 500 && upstreamRes.status !== 503) {
-    sendError(res, 502, 'upstream_error', `Cat Café answered ${upstreamRes.status}`);
-    return;
-  }
-
-  const contentType =
-    typeof upstreamRes.headers['content-type'] === 'string' && upstreamRes.headers['content-type'].trim()
-      ? upstreamRes.headers['content-type']
-      : 'application/json; charset=utf-8';
-
-  res.writeHead(upstreamRes.status, {
-    'content-type': contentType,
-    'cache-control': cacheControl,
-    ...(options.passCacheHeaders && etag ? { etag } : {}),
-    'content-length': upstreamRes.body.length,
-  });
-  res.end(upstreamRes.body);
 }
 
 /**

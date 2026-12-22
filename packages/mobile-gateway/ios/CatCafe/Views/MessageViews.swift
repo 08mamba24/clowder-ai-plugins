@@ -538,6 +538,7 @@ struct OtherCatFold: View {
         case .images(let images): images.title ?? String(localized: "图片")
         case .files(let files): files.items.first?.name ?? String(localized: "文件")
         case .choice(let choice): choice.title ?? String(localized: "选择")
+        case .widget(let widget): widget.title ?? String(localized: "小工具")
         case .unsupported(let title): title ?? ""
         }
     }
@@ -579,6 +580,13 @@ struct BlockView: View {
         case .choice(let choice):
             // Drawn with its message by MessageBlocksView, which answers it; a lone block has no message to answer.
             UnsupportedLine(title: choice.title ?? String(localized: "选择"))
+        case .widget(let widget):
+            if let conversationId, let sourceMessageId {
+                HtmlWidgetView(widget: widget, conversationId: conversationId, messageId: sourceMessageId)
+            } else {
+                // Its page is read by message; without one there is nothing to read.
+                UnsupportedLine(title: widget.title ?? String(localized: "小工具"))
+            }
         case .unsupported(let title):
             UnsupportedLine(title: title)
         }

@@ -1,7 +1,8 @@
 /**
  * Upstream rich blocks (`extra.rich.blocks`, the cat's `create_rich_block` output) → protocol
- * `blocks`. Cards and valid choices (interactive.ts) pass through; galleries and work cards show as pictures where the
- * gateway can serve them (images.ts); every other kind becomes a one-line placeholder.
+ * `blocks`. Cards, valid choices (interactive.ts) and HTML widgets without their HTML (widget.ts) pass through;
+ * galleries and work cards show as pictures where the gateway can serve them (images.ts); every other kind becomes a
+ * one-line placeholder.
  *
  * Upstream cards have `title`, `bodyMarkdown`, `tone`, `fields`, `actions` (label + action id) and `meta`
  * (passed through as written: a memory receipt's rows are in `meta.memoryGroup`);
@@ -13,6 +14,7 @@
 import { galleryImages, workBlock } from './images.js';
 import { answeredByRuntimeDecision, interactiveBlock } from './interactive.js';
 import { extractProposalId, type ProposalResolutionLookup } from './proposals.js';
+import { htmlWidgetBlock } from './widget.js';
 import type { CardLink, MessageBlock } from './protocol.js';
 
 const PLACEHOLDER_TITLE: Readonly<Record<string, string>> = {
@@ -95,6 +97,10 @@ export function mapBlock(raw: unknown, resolutions?: ProposalResolutionLookup, r
   if (kind === 'interactive') {
     const choice = interactiveBlock(b, runtimeDecision);
     if (choice) return choice;
+  }
+  if (kind === 'html_widget') {
+    const widget = htmlWidgetBlock(b);
+    if (widget) return widget;
   }
   const title = text(b.title) ?? text(b.fileName) ?? text(b.filePath) ?? PLACEHOLDER_TITLE[kind] ?? '附件';
   return { kind: 'unsupported', title };

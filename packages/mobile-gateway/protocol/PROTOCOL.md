@@ -304,6 +304,10 @@ takes the key it handed out with it); revoking the watch leaves the phone.
   is `true` when the message is bound to a runtime conversation decision (`extra.runtimeInteractionCard`), which the
   desktop answers through that decision: the phone shows the choice read-only. One the host's check would refuse stays
   an `unsupported` placeholder.
+  A small HTML page the cat made (the host's `html_widget` block, when the host's own check would take it) arrives
+  without its HTML, as `{"kind": "html_widget", "id", "title"?, "height"?}` (`height` is the 50-2000 px the cat asked
+  for). Its HTML can be up to 500,000 characters, so the app reads it only when it shows the widget, through
+  `GET .../messages/:messageId/widgets/:blockId`. One the host's check would refuse stays an `unsupported` placeholder.
   A message with no words but pictures or files is kept. Uploaded generic files arrive as
   `{"kind": "files", "items": [{"name", "mimeType"?, "size"?}]}`. Any other block kind arrives as
   `{"kind": "unsupported", "title"}` and is shown as a one-line placeholder; an app older than
@@ -570,6 +574,7 @@ All routes below are explicitly allowlisted (never a generic reverse proxy), req
 - `GET /v1/cats/metadata` → `GET /api/cats` (full cat metadata for F128 effort & provider options).
 - `GET /v1/conversations/:id/draft` → `GET /api/threads/:id/composer-draft` (full draft text for the To-do Drafts group).
 - `GET /v1/memory/matters/:matterId/write-receipt?actorKey=&requestId=` → `GET /api/memory/matters/:matterId/write-receipt` (the fixed record of one matter write, read by a memory receipt row's `matterWriteRef`; both keys required, no others).
+- `GET /v1/conversations/:id/messages/:messageId/widgets/:blockId` → `GET /api/threads/:id/artifacts/:messageId/blocks/:blockId`: one HTML widget's page, `{"threadId", "messageId", "block": {"id", "kind": "html_widget", "v", "html", "title"?, "height"?}}`. The host checks that the owner made the conversation, that the message is visible and that the block is an HTML widget (`404 widget_block_unavailable` otherwise); its answer passes through.
 - `PATCH /v1/conversations/:id/messages/:messageId/block-state` `{"blockId", "selectedIds": ["<option id>"]}` (1 to 50 distinct ids) → `PATCH /api/messages/:messageId/block-state` `{userId: <the owner>, blockId, disabled: true, selectedIds}`: saves a choice's answer after the phone sent it, as the web's `patchBlockState` does. The host checks the owner and that the block is a choice.
 - **F128 Thread Proposals**: `GET /v1/proposals/:id`, `POST /v1/proposals/:id/approve`, `POST /v1/proposals/:id/reject`, `POST /v1/proposals/:id/request-revision`, `POST /v1/proposals/request-revision`.
 - **F139 Schedule Mutation Proposals**: `GET /v1/schedule-proposals/:id`, `POST /v1/schedule-proposals/:id/approve`, `POST /v1/schedule-proposals/:id/reject`.
