@@ -171,3 +171,22 @@ test('planned AGY surfaces error frames emitted before init instead of masking t
   assert.equal(sent, 0);
   assert.equal(retired, true);
 });
+
+test('planned AGY surfaces launch_failed codes emitted before init', async () => {
+  let sent = 0;
+  let retired = false;
+  const child = {
+    stdout: [Buffer.from(JSON.stringify({ event: 'launch_failed', code: 'native_launch_unavailable' }) + '\n')],
+    stderr: [],
+    exit: [],
+    async writeFrozenInput() { sent++; },
+    async endInput() {},
+    async terminate() { retired = true; },
+  };
+  await assert.rejects(
+    Array.fromAsync(runAgyNativeProcess(child, expected, new AbortController().signal)),
+    /AGY native launch failed before init: native_launch_unavailable/,
+  );
+  assert.equal(sent, 0);
+  assert.equal(retired, true);
+});

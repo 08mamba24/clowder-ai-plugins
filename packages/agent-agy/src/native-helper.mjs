@@ -6,7 +6,11 @@ import { basename, dirname, isAbsolute, join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { readNdjson } from '../../acp-runtime-utils/src/ndjson.mjs';
 import { inspectAgyAcp, readAgyAcpHistory, runAgyAcpHelper } from './native-acp-helper.mjs';
-import { AGY_OAUTH_FILES, agyOAuthFiles } from './native-cli/agy-account-data-view.ts';
+import {
+  AGY_OAUTH_FILES,
+  agyOAuthFiles,
+  reconcileAgyAccountViewOAuth,
+} from './native-cli/agy-account-data-view.ts';
 import { materializeAgyNativeAgentFile } from './native-cli/agy-native-agent-file.ts';
 import { prepareAgyNativeKeychain } from './native-cli/agy-native-keychain.ts';
 import { buildAgyNativePolicy, discoverAdmittedWorkspaceCustomizations, preflightAgyNativeWorkspace } from './native-cli/agy-native-policy.ts';
@@ -279,27 +283,37 @@ async function runTurn(input, profile) {
   const closed = once(child, 'close');
   void closed.catch(() => undefined);
   let first = true;
-  for await (const record of readNdjson(child.stdout)) {
-    await writeRecord(record);
-    if (first && record.event === 'init') {
-      first = false;
-      // The Host releases its frozen input after the Worker verifies init and records F299.
-      // Write the matching historical sidecar before forwarding that input to the native CLI.
-      const chunks = process.stdin[Symbol.asyncIterator]();
-      const { line, rest } = await firstRecord(chunks);
-      if (line.length && !nativeSessionId) {
-        const { file, exists } = bindingPath(profileHome, record.conversation_id, true);
-        if (exists) throw new Error('Antigravity replaced its fresh conversation');
-        writeFileSync(file, agent.l0Hash, { flag: 'wx', mode: 0o600 });
+  try {
+    for await (const record of readNdjson(child.stdout)) {
+      await writeRecord(record);
+      if (first && record.event === 'init') {
+        first = false;
+        // The Host releases its frozen input after the Worker verifies init and records F299.
+        // Write the matching historical sidecar before forwarding that input to the native CLI.
+        const chunks = process.stdin[Symbol.asyncIterator]();
+        const { line, rest } = await firstRecord(chunks);
+        if (line.length && !nativeSessionId) {
+          const { file, exists } = bindingPath(profileHome, record.conversation_id, true);
+          if (exists) throw new Error('Antigravity replaced its fresh conversation');
+          writeFileSync(file, agent.l0Hash, { flag: 'wx', mode: 0o600 });
+        }
+        if (line.length) child.stdin.write(notice ? withAttachmentReferences(line, notice) : line);
+        if (rest?.length) child.stdin.write(rest);
+        for await (const chunk of { [Symbol.asyncIterator]: () => chunks }) child.stdin.write(chunk);
+        child.stdin.end();
       }
-      if (line.length) child.stdin.write(notice ? withAttachmentReferences(line, notice) : line);
-      if (rest?.length) child.stdin.write(rest);
-      for await (const chunk of { [Symbol.asyncIterator]: () => chunks }) child.stdin.write(chunk);
-      child.stdin.end();
+    }
+    const [code] = await closed;
+    process.exitCode = code ?? 1;
+  } finally {
+    if (fileAccount?.directory) {
+      try {
+        reconcileAgyAccountViewOAuth(profileHome, fileAccount.directory);
+      } catch {
+        // Best-effort post-turn sync; the next turn's prepareAgyAccountDataView enforces strict validation.
+      }
     }
   }
-  const [code] = await closed;
-  process.exitCode = code ?? 1;
 }
 
 async function main() {

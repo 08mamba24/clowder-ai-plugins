@@ -220,3 +220,57 @@ test('an unsafe unified session marker in the account refuses the view', { skip:
   symlinkSync(outside, marker);
   assert.throws(() => view(), /agy_shared_session_file_unsafe/);
 });
+
+test('an atomically refreshed unified token in the view is promoted back to the account and relinked', {
+  skip: needsSymlinks,
+}, (t) => {
+  const { cli, view } = fixture(t);
+  const tokenPayload = (access, expiry, email = 'user@example.com') =>
+    JSON.stringify({ auth_method: 'consumer', id_token_email: email, token: { access_token: access, expiry } });
+  writeFileSync(join(cli, unified), tokenPayload('old', '2099-01-01T00:00:00Z'), { mode: 0o600 });
+  const viewHome = view();
+  // Simulate agy 1.6.3 atomic temp+rename over the symlink.
+  rmSync(join(viewHome, unified));
+  writeFileSync(join(viewHome, unified), tokenPayload('refreshed', '2100-01-01T00:00:00Z'), { mode: 0o600 });
+  view();
+  assert.ok(lstatSync(join(viewHome, unified)).isSymbolicLink());
+  assert.equal(resolve(readlinkSync(join(viewHome, unified))), join(cli, unified));
+  assert.equal(JSON.parse(readFileSync(join(cli, unified), 'utf8')).token.access_token, 'refreshed');
+});
+
+test('a newer canonical token is preserved when the view holds an older standalone refresh for the same account', {
+  skip: needsSymlinks,
+}, (t) => {
+  const { cli, view } = fixture(t);
+  const tokenPayload = (access, expiry, email = 'user@example.com') =>
+    JSON.stringify({ auth_method: 'consumer', id_token_email: email, token: { access_token: access, expiry } });
+  writeFileSync(join(cli, unified), tokenPayload('newest', '2101-01-01T00:00:00Z'), { mode: 0o600 });
+  const viewHome = view();
+  rmSync(join(viewHome, unified));
+  writeFileSync(join(viewHome, unified), tokenPayload('older', '2100-01-01T00:00:00Z'), { mode: 0o600 });
+  view();
+  assert.ok(lstatSync(join(viewHome, unified)).isSymbolicLink());
+  assert.equal(JSON.parse(readFileSync(join(cli, unified), 'utf8')).token.access_token, 'newest');
+});
+
+test('an atomically replaced view token for a different email or unsafe permissions still refuses the launch', {
+  skip: needsSymlinks,
+}, (t) => {
+  const { cli, view } = fixture(t);
+  const tokenPayload = (access, expiry, email) =>
+    JSON.stringify({ auth_method: 'consumer', id_token_email: email, token: { access_token: access, expiry } });
+  writeFileSync(join(cli, unified), tokenPayload('mine', '2099-01-01T00:00:00Z', 'me@example.com'), { mode: 0o600 });
+  const viewHome = view();
+  rmSync(join(viewHome, unified));
+  writeFileSync(join(viewHome, unified), tokenPayload('other', '2100-01-01T00:00:00Z', 'other@example.com'), { mode: 0o600 });
+  assert.throws(() => view(), /agy_account_view_link_changed/);
+  assert.equal(JSON.parse(readFileSync(join(cli, unified), 'utf8')).token.access_token, 'mine');
+
+  // Same email but world-readable mode must also fail closed.
+  if (process.platform !== 'win32') {
+    rmSync(join(viewHome, unified));
+    writeFileSync(join(viewHome, unified), tokenPayload('mine2', '2100-01-01T00:00:00Z', 'me@example.com'), { mode: 0o644 });
+    assert.throws(() => view(), /agy_account_view_link_changed/);
+    assert.equal(JSON.parse(readFileSync(join(cli, unified), 'utf8')).token.access_token, 'mine');
+  }
+});

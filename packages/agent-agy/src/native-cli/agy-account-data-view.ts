@@ -1,5 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { linkSync, lstatSync, mkdirSync, readlinkSync, renameSync, rmSync, symlinkSync } from 'node:fs';
+import {
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import {
@@ -82,6 +92,86 @@ function assertAgyCredentialHome(home: string): void {
       throw new Error('agy_account_directory_unsafe');
   }
   if (!areWin32DirectoriesAclPrivate(dirs)) throw new Error('agy_account_directory_unsafe');
+}
+
+function parseConsumerOAuthToken(raw: string): { readonly expiry: number; readonly email?: string } | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
+  const record = parsed as { auth_method?: unknown; id_token_email?: unknown; token?: { access_token?: unknown; expiry?: unknown } };
+  if (record.auth_method !== 'consumer') return undefined;
+  if (typeof record.token?.access_token !== 'string' || !record.token.access_token) return undefined;
+  const expiry = typeof record.token.expiry === 'string' ? Date.parse(record.token.expiry) : Number.NaN;
+  if (!Number.isFinite(expiry)) return undefined;
+  const email =
+    typeof record.id_token_email === 'string' && record.id_token_email.trim()
+      ? record.id_token_email.trim().toLowerCase()
+      : undefined;
+  return { expiry, email };
+}
+
+/**
+ * `agy` 1.6.3 refreshes OAuth tokens via atomic temp-file + rename inside the view directory,
+ * replacing the symlink (or hardlink) with a standalone regular file. When that file is a private,
+ * unshared, same-account consumer token, promote a newer token atomically back to the canonical
+ * account file and remove the standalone copy so the caller can re-establish the link.
+ */
+function reconcileAtomicallyReplacedOAuthAlias(oauthTarget: string, alias: string): void {
+  const aliasStat = lstatSync(alias, { throwIfNoEntry: false });
+  if (!aliasStat || aliasStat.isSymbolicLink() || !aliasStat.isFile()) return;
+  const targetStat = lstatSync(oauthTarget, { throwIfNoEntry: false });
+  if (!targetStat || targetStat.isSymbolicLink() || !targetStat.isFile()) return;
+  // Already sharing the exact same inode (e.g. Windows NTFS hardlink fallback).
+  if (aliasStat.dev === targetStat.dev && aliasStat.ino === targetStat.ino) return;
+  if (aliasStat.nlink !== 1 || (process.platform !== 'win32' && (aliasStat.mode & 0o077) !== 0)) {
+    throw new Error('agy_account_view_link_changed');
+  }
+  const aliasRaw = readFileSync(alias, 'utf8');
+  const targetRaw = readFileSync(oauthTarget, 'utf8');
+  const aliasToken = parseConsumerOAuthToken(aliasRaw);
+  const targetToken = parseConsumerOAuthToken(targetRaw);
+  if (!aliasToken || !targetToken) throw new Error('agy_account_view_link_changed');
+  if ((aliasToken.email || targetToken.email) && aliasToken.email !== targetToken.email) {
+    throw new Error('agy_account_view_link_changed');
+  }
+  if (aliasToken.expiry > targetToken.expiry) {
+    const tempPath = join(dirname(oauthTarget), `.oauth-refresh-${randomUUID()}`);
+    try {
+      writeFileSync(tempPath, aliasRaw, { mode: 0o600 });
+      renameSync(tempPath, oauthTarget);
+    } catch (error) {
+      rmSync(tempPath, { force: true });
+      throw error;
+    }
+  }
+  rmSync(alias);
+}
+
+/** Post-turn reconciliation: propagate a token refreshed atomically by `agy` back into the account. */
+export function reconcileAgyAccountViewOAuth(
+  profileHome: string,
+  credentialHome: string,
+  options: PrepareAgyAccountDataViewOptions = {},
+): void {
+  const profile = canonicalWin32Path(profileHome);
+  const account = canonicalWin32Path(credentialHome);
+  const view = join(profile, '.cat-cafe-account-views', createHash('sha256').update(account).digest('hex'));
+  if (!lstatSync(view, { throwIfNoEntry: false })?.isDirectory()) return;
+  const oauthFiles = agyOAuthFiles(account);
+  const preferred = oauthFiles[0];
+  if (!preferred) return;
+  const oauthTarget = join(account, '.gemini', 'antigravity-cli', preferred);
+  const alias = join(view, preferred);
+  reconcileAtomicallyReplacedOAuthAlias(oauthTarget, alias);
+  link(oauthTarget, alias, false, {
+    allowPromoteToCanonical: false,
+    forceWin32HardlinkFallback: options.forceWin32HardlinkFallback === true,
+    linkSyncFn: options.linkSyncFn ?? linkSync,
+  });
 }
 
 function directory(path: string, hardenWin32 = false): void {
@@ -253,7 +343,10 @@ export function prepareAgyAccountDataView(
     const oauthTarget = join(account, '.gemini', 'antigravity-cli', fileName);
     const alias = join(view, fileName);
     if (oauthFiles.length && fileName !== oauthFiles[0]) retireAgyOAuthAlias(alias, oauthTarget);
-    else link(oauthTarget, alias, false, { ...linkOpts, allowPromoteToCanonical: false });
+    else {
+      if (oauthFiles[0] === fileName) reconcileAtomicallyReplacedOAuthAlias(oauthTarget, alias);
+      link(oauthTarget, alias, false, { ...linkOpts, allowPromoteToCanonical: false });
+    }
   }
   const sessionTarget = join(account, '.gemini', 'antigravity-cli', AGY_UNIFIED_SESSION_FILE);
   const sessionAlias = join(view, AGY_UNIFIED_SESSION_FILE);
