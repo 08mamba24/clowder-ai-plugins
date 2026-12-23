@@ -142,6 +142,66 @@ test('Antigravity qualifies one conversation and resumes through the NDJSON port
   );
 });
 
+test('Antigravity reports per-turn elapsed duration on resumed turns instead of cumulative conversation age', async () => {
+  const { actions } = plugin.create().start();
+  const context = {
+    signal: new AbortController().signal,
+    nativeRuntime: {
+      prepare: async ({ resumeNativeSessionId }) => ({
+        agentFile: join('profile', 'cat-agent', 'agent.md'),
+        nativeSessionId: resumeNativeSessionId,
+      }),
+      async *run() {
+        yield { kind: 'record', value: { ...initial, conversation_id: nativeSessionId } };
+        yield {
+          kind: 'record',
+          value: {
+            event: 'step_update',
+            step_update: {
+              conversation_id: nativeSessionId,
+              step_index: 12,
+              step_type: 'agent_response',
+              state: 'DONE',
+              usage: { input_tokens: 500, cache_read_tokens: 0, output_tokens: 40, total_tokens: 540 },
+            },
+          },
+        };
+        yield {
+          kind: 'record',
+          value: {
+            event: 'result',
+            result: {
+              ...result(nativeSessionId, 'resumed reply').result,
+              duration_seconds: 1143.5,
+              num_turns: 4,
+            },
+          },
+        };
+        yield { kind: 'exit', code: 0 };
+      },
+    },
+  };
+  const session = {
+    sessionId: 'resumed-duration',
+    instructions: 'fixture L0',
+    model: 'fixture-model',
+    resume: { nativeSessionId },
+  };
+  assert.equal((await actions.openSession(session, context)).ok, true);
+  const events = await Array.fromAsync(
+    actions.startTurn({ ...session, invocationId: 'resumed-1', prompt: 'hi' }, context),
+  );
+  const done = events.at(-1);
+  assert.equal(done.type, 'done');
+  assert.equal(done.outcome, 'completed');
+  assert.equal(done.messageUsage.inputTokens, 500);
+  assert.equal(done.messageUsage.outputTokens, 40);
+  assert.equal(done.messageUsage.numTurns, 4);
+  assert.equal(typeof done.messageUsage.durationMs, 'number');
+  assert.ok(done.messageUsage.durationMs >= 0 && done.messageUsage.durationMs < 5000,
+    `expected per-turn elapsed ms, got ${done.messageUsage.durationMs}`);
+});
+
 test('Antigravity reports each completed native checkpoint only once before terminal settlement', async () => {
   const { actions } = plugin.create().start();
   const session = { sessionId: 'compact', instructions: 'fixture L0', resume: { nativeSessionId } };

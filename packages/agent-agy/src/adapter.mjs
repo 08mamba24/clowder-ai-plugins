@@ -323,6 +323,8 @@ function create() {
             const checkpoints = new Set();
             let initConversationId;
             let hasTerminalResult = false;
+            const resumed = Boolean(session.nativeSessionId);
+            const turnStartedAt = Date.now();
             try {
               const stream = session.carrier === 'cli'
                 ? await (async () => {
@@ -380,17 +382,26 @@ function create() {
                       yield { type: 'output', text: turn.finalText };
                     }
                   }
-                  // The result frame reports cumulative session usage. Only steps account for this turn.
+                  // The result frame reports cumulative session usage and conversation age (including idle time
+                  // between turns). Only steps account for this turn's tokens, and resumed turns must report
+                  // this turn's wall-clock elapsed duration rather than cumulative conversation age.
                   const usage = turn.turnUsage;
+                  const elapsedMs = Math.max(0, Date.now() - turnStartedAt);
+                  const reportedDurationMs =
+                    turn.durationSeconds != null && turn.durationSeconds >= 0
+                      ? Math.round(turn.durationSeconds * 1000)
+                      : undefined;
+                  const durationMs =
+                    reportedDurationMs != null
+                      ? (resumed ? elapsedMs : reportedDurationMs)
+                      : undefined;
                   const messageUsage = {
                     ...(usage?.inputTokens != null ? { inputTokens: usage.inputTokens } : {}),
                     ...(usage?.outputTokens != null ? { outputTokens: usage.outputTokens } : {}),
                     ...(usage?.cacheReadTokens != null ? { cacheReadTokens: usage.cacheReadTokens } : {}),
                     ...(usage?.totalTokens != null ? { totalTokens: usage.totalTokens } : {}),
                     ...(turn.lastTurnInputTokens != null ? { lastTurnInputTokens: turn.lastTurnInputTokens } : {}),
-                    ...(turn.durationSeconds != null && turn.durationSeconds >= 0
-                      ? { durationMs: Math.round(turn.durationSeconds * 1000) }
-                      : {}),
+                    ...(durationMs != null ? { durationMs } : {}),
                     ...(turn.sessionTurnCount != null ? { numTurns: turn.sessionTurnCount } : {}),
                   };
                   yield {
