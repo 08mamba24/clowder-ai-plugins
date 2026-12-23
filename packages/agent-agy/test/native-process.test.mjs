@@ -152,3 +152,22 @@ for (const [name, frames, writes] of [
     assert.equal(retired, true);
   });
 }
+
+test('planned AGY surfaces error frames emitted before init instead of masking them', async () => {
+  let sent = 0;
+  let retired = false;
+  const child = {
+    stdout: [Buffer.from(JSON.stringify({ event: 'error', error: 'not logged in' }) + '\n')],
+    stderr: [],
+    exit: [],
+    async writeFrozenInput() { sent++; },
+    async endInput() {},
+    async terminate() { retired = true; },
+  };
+  await assert.rejects(
+    Array.fromAsync(runAgyNativeProcess(child, expected, new AbortController().signal)),
+    /AGY native launch failed before init: not logged in/,
+  );
+  assert.equal(sent, 0);
+  assert.equal(retired, true);
+});

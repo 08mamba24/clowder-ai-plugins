@@ -67,6 +67,20 @@ export async function* runAgyNativeProcess(child, expected, signal, recordPrepar
         await child.writeFrozenInput();
         await child.endInput();
         continue;
+      } else if (!bound && value.event === 'error') {
+        const detail =
+          typeof value.error === 'string'
+            ? value.error
+            : typeof value.error?.message === 'string'
+              ? value.error.message
+              : typeof value.message === 'string'
+                ? value.message
+                : undefined;
+        throw new Error(
+          detail?.trim()
+            ? `AGY native launch failed before init: ${detail.trim().slice(0, 300)}`
+            : 'AGY native launch failed before init',
+        );
       } else if (!bound || (value.event === 'result' && value.result?.conversation_id !== bound)) {
         throw new Error('AGY native event lacks its verified conversation');
       }

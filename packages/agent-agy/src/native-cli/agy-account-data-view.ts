@@ -18,6 +18,11 @@ const SHARED_DIRECTORIES = ['brain', 'conversations', 'implicit'];
  */
 export const AGY_OAUTH_FILES = ['antigravity-oauth-token-unified', 'antigravity-oauth-token'] as const;
 export type AgyOAuthFileName = (typeof AGY_OAUTH_FILES)[number];
+/**
+ * `agy` 1.6.3 requires this empty companion marker beside `antigravity-oauth-token-unified` for
+ * headless `silent auth` to recognize the unified file credential.
+ */
+export const AGY_UNIFIED_SESSION_FILE = 'antigravity-oauth-token-unified-session';
 const SHARED_FILES = [
   'conversation_summaries.db',
   'conversation_summaries.db-wal',
@@ -249,6 +254,25 @@ export function prepareAgyAccountDataView(
     const alias = join(view, fileName);
     if (oauthFiles.length && fileName !== oauthFiles[0]) retireAgyOAuthAlias(alias, oauthTarget);
     else link(oauthTarget, alias, false, { ...linkOpts, allowPromoteToCanonical: false });
+  }
+  const sessionTarget = join(account, '.gemini', 'antigravity-cli', AGY_UNIFIED_SESSION_FILE);
+  const sessionAlias = join(view, AGY_UNIFIED_SESSION_FILE);
+  const sessionStat = lstatSync(sessionTarget, { throwIfNoEntry: false });
+  if (sessionStat) {
+    if (!sessionStat.isFile() || sessionStat.isSymbolicLink() || (process.platform !== 'win32' && (sessionStat.mode & 0o077) !== 0))
+      throw new Error('agy_shared_session_file_unsafe');
+    if (
+      sessionStat.nlink !== 1 &&
+      (process.platform !== 'win32' ||
+        !hasOnlyControlledWin32Hardlinks(sessionTarget, isControlledAgyOAuthAlias(account, AGY_UNIFIED_SESSION_FILE)))
+    ) {
+      throw new Error('agy_shared_session_file_unsafe');
+    }
+  }
+  if ((oauthFiles[0] === AGY_OAUTH_FILES[0] && sessionStat) || !oauthFiles.length) {
+    link(sessionTarget, sessionAlias, false, { ...linkOpts, allowPromoteToCanonical: false });
+  } else {
+    retireAgyOAuthAlias(sessionAlias, sessionTarget);
   }
   return view;
 }

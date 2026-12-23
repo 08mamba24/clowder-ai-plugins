@@ -17,6 +17,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import {
   AGY_OAUTH_FILES,
+  AGY_UNIFIED_SESSION_FILE,
   prepareAgyAccountDataView,
   retireAgyOAuthAlias,
 } from '../src/native-cli/agy-account-data-view.ts';
@@ -186,4 +187,36 @@ test('under the Windows hard-link fallback a leftover under the other name refus
   writeFileSync(join(viewHome, legacy), payload('leftover'), { mode: 0o600 });
   assert.throws(() => view(fallback), /agy_account_view_link_changed/);
   assert.equal(readFileSync(join(viewHome, legacy), 'utf8'), payload('leftover'));
+});
+
+test('the unified session marker is linked alongside the unified credential and retired for legacy logins', {
+  skip: needsSymlinks,
+}, (t) => {
+  const { cli, write, remove, view } = fixture(t);
+  write(unified);
+  writeFileSync(join(cli, AGY_UNIFIED_SESSION_FILE), '', { mode: 0o600 });
+  const viewHome = view();
+  assert.ok(lstatSync(join(viewHome, AGY_UNIFIED_SESSION_FILE)).isSymbolicLink());
+  assert.equal(resolve(readlinkSync(join(viewHome, AGY_UNIFIED_SESSION_FILE))), join(cli, AGY_UNIFIED_SESSION_FILE));
+
+  // Switching to legacy retires the companion marker alias cleanly.
+  remove(unified);
+  write(legacy);
+  view();
+  assert.equal(lstatSync(join(viewHome, AGY_UNIFIED_SESSION_FILE), { throwIfNoEntry: false }), undefined);
+});
+
+test('an unsafe unified session marker in the account refuses the view', { skip: needsSymlinks }, (t) => {
+  const { root, cli, write, view } = fixture(t);
+  write(unified);
+  const marker = join(cli, AGY_UNIFIED_SESSION_FILE);
+  writeFileSync(marker, '', { mode: 0o644 });
+  if (process.platform !== 'win32') {
+    assert.throws(() => view(), /agy_shared_session_file_unsafe/);
+  }
+  rmSync(marker);
+  const outside = join(root, 'outside-session');
+  writeFileSync(outside, '', { mode: 0o600 });
+  symlinkSync(outside, marker);
+  assert.throws(() => view(), /agy_shared_session_file_unsafe/);
 });
