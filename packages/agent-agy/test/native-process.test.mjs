@@ -190,3 +190,41 @@ test('planned AGY surfaces launch_failed codes emitted before init', async () =>
   assert.equal(sent, 0);
   assert.equal(retired, true);
 });
+
+test('planned AGY surfaces non-SUCCESS result and stderr tail emitted before init', async () => {
+  let sent = 0;
+  let retired = false;
+  const child = {
+    stdout: [Buffer.from(JSON.stringify({ event: 'result', result: { status: 'ERROR', response: '' } }) + '\n')],
+    stderr: [Buffer.from('error: invalid model selection\n')],
+    exit: [],
+    async writeFrozenInput() { sent++; },
+    async endInput() {},
+    async terminate() { retired = true; },
+  };
+  await assert.rejects(
+    Array.fromAsync(runAgyNativeProcess(child, expected, new AbortController().signal)),
+    /AGY native launch failed before init: status=ERROR — error: invalid model selection/,
+  );
+  assert.equal(sent, 0);
+  assert.equal(retired, true);
+});
+
+test('planned AGY prefers result error text over stderr when non-SUCCESS result arrives before init', async () => {
+  let sent = 0;
+  let retired = false;
+  const child = {
+    stdout: [Buffer.from(JSON.stringify({ event: 'result', result: { status: 'ERROR', error: 'TLS handshake timeout' } }) + '\n')],
+    stderr: [Buffer.from('noisy stderr\n')],
+    exit: [],
+    async writeFrozenInput() { sent++; },
+    async endInput() {},
+    async terminate() { retired = true; },
+  };
+  await assert.rejects(
+    Array.fromAsync(runAgyNativeProcess(child, expected, new AbortController().signal)),
+    /AGY native launch failed before init: status=ERROR — TLS handshake timeout/,
+  );
+  assert.equal(sent, 0);
+  assert.equal(retired, true);
+});

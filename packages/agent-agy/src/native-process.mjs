@@ -9,12 +9,22 @@ export async function* runAgyNativeProcess(child, expected, signal, recordPrepar
   let exited = false;
   const terminate = () => (terminated ??= child.terminate());
   const cancellation = addAbortListener(signal, () => void terminate().catch(() => undefined));
+  let stderrTail = '';
   const stderr = (async () => {
-    for await (const _chunk of child.stderr) {
-      // Keep native diagnostics out of the projected agent stream.
+    for await (const chunk of child.stderr) {
+      // Keep native diagnostics out of the projected agent stream; retain only a bounded tail for pre-init failures.
+      stderrTail = (stderrTail + chunk.toString('utf8')).slice(-1024);
     }
   })();
   void stderr.catch(() => undefined);
+  const readStderrSummary = async () => {
+    await Promise.race([
+      stderr.catch(() => undefined),
+      new Promise((resolve) => setTimeout(resolve, 50).unref?.()),
+    ]);
+    const text = stderrTail.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+    return text ? text.slice(-300) : '';
+  };
   const exit = (async () => {
     for await (const result of child.exit) {
       exited = true;
@@ -78,11 +88,32 @@ export async function* runAgyNativeProcess(child, expected, signal, recordPrepar
                 : typeof value.message === 'string'
                   ? value.message
                   : undefined;
+        const stderrNote = detail?.trim() ? '' : await readStderrSummary();
+        const reason = detail?.trim() || stderrNote;
         throw new Error(
-          detail?.trim()
-            ? `AGY native launch failed before init: ${detail.trim().slice(0, 300)}`
+          reason
+            ? `AGY native launch failed before init: ${reason.slice(0, 300)}`
             : 'AGY native launch failed before init',
         );
+      } else if (
+        !bound &&
+        value.event === 'result' &&
+        typeof value.result?.status === 'string' &&
+        value.result.status !== 'SUCCESS'
+      ) {
+        const status = value.result.status.trim();
+        const errorText =
+          typeof value.result.error === 'string'
+            ? value.result.error
+            : typeof value.result.error?.message === 'string'
+              ? value.result.error.message
+              : typeof value.result.response === 'string'
+                ? value.result.response
+                : '';
+        const detail = errorText.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300);
+        const stderrNote = detail ? '' : await readStderrSummary();
+        const parts = [`status=${status}`, detail || stderrNote].filter(Boolean);
+        throw new Error(`AGY native launch failed before init: ${parts.join(' — ').slice(0, 360)}`);
       } else if (!bound || (value.event === 'result' && value.result?.conversation_id !== bound)) {
         throw new Error('AGY native event lacks its verified conversation');
       }
