@@ -321,6 +321,7 @@ function create() {
               args.push('--conversation', session.nativeSessionId);
             const events = [];
             const checkpoints = new Set();
+            const emittedToolCalls = new Set();
             let initConversationId;
             let hasTerminalResult = false;
             const resumed = Boolean(session.nativeSessionId);
@@ -367,7 +368,10 @@ function create() {
                       const toolInput = mcpName && args && typeof args === 'object' && !Array.isArray(args)
                         ? args
                         : call.parameters;
-                      yield { type: 'tool_call', callId, name: mcpName ?? call.toolName.slice(0, 512), input: toolInput };
+                      if (!emittedToolCalls.has(call.stepIndex)) {
+                        emittedToolCalls.add(call.stepIndex);
+                        yield { type: 'tool_call', callId, name: mcpName ?? call.toolName.slice(0, 512), input: toolInput };
+                      }
                       const status = call.errorMessage || call.state === 'ERROR' ? 'error' : call.state === 'DONE' ? 'ok' : 'unknown';
                       const output = [call.output, call.errorMessage && !call.output?.includes(call.errorMessage) ? call.errorMessage : '']
                         .filter(Boolean)
@@ -476,6 +480,36 @@ function create() {
                   };
                 }
                 events.push(event);
+                if (
+                  !hasTerminalResult &&
+                  currentConversationId &&
+                  initConversationId === currentConversationId &&
+                  event.conversationId === currentConversationId &&
+                  event.kind === 'step' &&
+                  event.stepType === 'tool' &&
+                  event.toolName &&
+                  event.toolName !== 'finish' &&
+                  Number.isSafeInteger(event.stepIndex) &&
+                  event.stepIndex >= 0 &&
+                  !emittedToolCalls.has(event.stepIndex)
+                ) {
+                  const params = event.toolParameters ?? {};
+                  const mcpName = agyMcpToolName(event.toolName, params);
+                  const args = params.Arguments;
+                  const hasMcpArgs = Boolean(args && typeof args === 'object' && !Array.isArray(args));
+                  // Defer unresolved call_mcp_tool or sparse MCP envelopes missing Arguments until qualified or exit settles.
+                  if (event.toolName !== 'call_mcp_tool' || (mcpName && hasMcpArgs)) {
+                    const callId = 'agy-step-' + event.stepIndex;
+                    const toolInput = mcpName && hasMcpArgs ? args : params;
+                    emittedToolCalls.add(event.stepIndex);
+                    yield {
+                      type: 'tool_call',
+                      callId,
+                      name: mcpName ?? event.toolName.slice(0, 512),
+                      input: toolInput,
+                    };
+                  }
+                }
               }
             } finally {
               turns.delete(input.sessionId);

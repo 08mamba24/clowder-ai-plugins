@@ -31,8 +31,8 @@ test('parallel tool updates retain separate IDs, original inputs and terminal re
   ]);
   assert.deepEqual(events, [
     { type: 'tool_call', callId: 'agy-step-1', name: 'run_command', input: { CommandLine: 'first' } },
-    { type: 'tool_result', callId: 'agy-step-1', status: 'ok', output: 'first output' },
     { type: 'tool_call', callId: 'agy-step-2', name: 'run_command', input: { CommandLine: 'second' } },
+    { type: 'tool_result', callId: 'agy-step-1', status: 'ok', output: 'first output' },
     { type: 'tool_result', callId: 'agy-step-2', status: 'ok', output: 'second output' },
     { type: 'output', text: 'Final reply.' },
     { type: 'done', outcome: 'completed' },

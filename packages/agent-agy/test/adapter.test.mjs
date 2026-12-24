@@ -414,3 +414,125 @@ for (const [fixture, outcome, errorCode] of [
     },
   );
 }
+
+test('Antigravity streams verified tool_call before exit and defers tool_result and sparse MCP args', async () => {
+  const { actions } = plugin.create().start();
+  let exited = false;
+  let releaseDone;
+  const doneGate = new Promise((resolve) => { releaseDone = resolve; });
+  const context = {
+    signal: new AbortController().signal,
+    nativeRuntime: {
+      prepare: async () => ({ agentFile: join('profile', 'cat-agent', 'agent.md') }),
+      async *run() {
+        yield { kind: 'record', value: { ...initial, conversation_id: nativeSessionId } };
+        yield {
+          kind: 'record',
+          value: {
+            event: 'step_update',
+            step_update: {
+              conversation_id: nativeSessionId,
+              step_index: 1,
+              step_type: 'tool',
+              state: 'ACTIVE',
+              tool_name: 'run_command',
+              tool_info: { parameters: { CommandLine: 'sleep 5' } },
+            },
+          },
+        };
+        // Sparse call_mcp_tool without Arguments must wait until Arguments arrives.
+        yield {
+          kind: 'record',
+          value: {
+            event: 'step_update',
+            step_update: {
+              conversation_id: nativeSessionId,
+              step_index: 2,
+              step_type: 'tool',
+              state: 'ACTIVE',
+              tool_name: 'call_mcp_tool',
+              tool_info: { parameters: { ServerName: 'cat-cafe-collab', ToolName: 'cat_cafe_hold_ball' } },
+            },
+          },
+        };
+        yield {
+          kind: 'record',
+          value: {
+            event: 'step_update',
+            step_update: {
+              conversation_id: nativeSessionId,
+              step_index: 2,
+              step_type: 'tool',
+              state: 'ACTIVE',
+              tool_name: 'call_mcp_tool',
+              tool_info: {
+                parameters: {
+                  ServerName: 'cat-cafe-collab',
+                  ToolName: 'cat_cafe_hold_ball',
+                  Arguments: { reason: 'live check' },
+                },
+              },
+            },
+          },
+        };
+        await doneGate;
+        yield {
+          kind: 'record',
+          value: {
+            event: 'step_update',
+            step_update: {
+              conversation_id: nativeSessionId,
+              step_index: 1,
+              step_type: 'tool',
+              state: 'DONE',
+              tool_name: 'run_command',
+              tool_info: { output: 'slept' },
+            },
+          },
+        };
+        yield {
+          kind: 'record',
+          value: {
+            event: 'step_update',
+            step_update: {
+              conversation_id: nativeSessionId,
+              step_index: 2,
+              step_type: 'tool',
+              state: 'DONE',
+              tool_name: 'call_mcp_tool',
+              tool_info: { output: 'held' },
+            },
+          },
+        };
+        yield { kind: 'record', value: result(nativeSessionId, 'ok') };
+        exited = true;
+        yield { kind: 'exit', code: 0 };
+      },
+    },
+  };
+  const session = { sessionId: 'live-tools', instructions: 'fixture L0' };
+  assert.equal((await actions.openSession(session, context)).ok, true);
+  const iter = actions.startTurn({ ...session, invocationId: 'live-1', prompt: 'hello' }, context);
+  const beforeExit = [];
+  for (let i = 0; i < 3; i += 1) {
+    const next = await iter.next();
+    assert.equal(next.done, false);
+    assert.equal(exited, false);
+    beforeExit.push(next.value);
+  }
+  assert.deepEqual(beforeExit, [
+    { type: 'native_bound', nativeSessionId },
+    { type: 'tool_call', callId: 'agy-step-1', name: 'run_command', input: { CommandLine: 'sleep 5' } },
+    { type: 'tool_call', callId: 'agy-step-2', name: 'mcp:cat-cafe-collab/cat_cafe_hold_ball', input: { reason: 'live check' } },
+  ]);
+  releaseDone();
+  const afterExit = [];
+  for await (const entry of iter) afterExit.push(entry);
+  assert.equal(exited, true);
+  assert.deepEqual(afterExit, [
+    { type: 'tool_result', callId: 'agy-step-1', status: 'ok', output: 'slept' },
+    { type: 'tool_result', callId: 'agy-step-2', status: 'ok', output: 'held' },
+    { type: 'output', text: 'ok' },
+    { type: 'done', outcome: 'completed' },
+  ]);
+});
