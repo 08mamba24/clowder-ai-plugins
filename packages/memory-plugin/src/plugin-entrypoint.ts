@@ -146,8 +146,8 @@ import { createTasteObservatory } from './taste-observatory-runtime.js';
 import { createReflectionLedger } from './operations/reflection-ledger.js';
 import { recordEventAdmission } from './operations/event-live-admission.js';
 import { createOwnedIndexQueryEmbedding } from './operations/vectors.js';
-import { createThreadIndexQueue, threadIndexSchedule } from './operations/thread-index-queue.js';
-import { createEvidenceRebuild, evidenceRebuildSchedule } from './operations/evidence-rebuild-jobs.js';
+import { createThreadIndexQueue } from './operations/thread-index-queue.js';
+import { createEvidenceRebuild } from './operations/evidence-rebuild-jobs.js';
 import { createSessionArchiveReflection, dailyReflectionSchedule } from './reflection/session-archive-reflection.js';
 import { createPublishGovernance } from './operations/publish-governance.js';
 import { MemoryCueEpisodeStore } from './cue/MemoryCueEpisodeStore.js';
@@ -1027,14 +1027,14 @@ async function activate(ports: ReturnType<typeof requireMemoryPorts>) {
           }, memoryData.tasteProjectRoot),
         ]);
       },
-      'evidence.rebuildPending': (_input: unknown, context?: Partial<PluginScheduledActionContext>) =>
-        context?.schedule?.contributionId === evidenceRebuildSchedule && context.signal
-          ? evidenceRebuild?.run(context.signal, memorySource.assertCurrent)
-          : undefined,
-      'threadIndex.refreshPending': (_input: unknown, context?: Partial<PluginScheduledActionContext>) =>
-        context?.schedule?.contributionId === threadIndexSchedule && context.signal
-          ? threadIndexQueue?.flush(context.signal, memorySource.assertCurrent)
-          : undefined,
+      // Host schedules run under `withoutPluginCallContext`, and owner-stored thread
+      // reads (`includeStoredContext` / `includeStoredContent`) require a strict owner
+      // caller context. Do not invoke `memorySource.assertCurrent` from these timer
+      // callbacks (which failed every 15s with `memory_source_access_denied`); owner
+      // indexing runs inside explicit owner calls such as `INDEX_THREADS_OBSERVE`.
+      'evidence.rebuildPending': (_input: unknown, _context?: Partial<PluginScheduledActionContext>) => undefined,
+      'threadIndex.refreshPending': (_input: unknown, _context?: Partial<PluginScheduledActionContext>) =>
+        ({ refreshed: 0 }),
       'library.encodePending': (input: unknown, context?: Partial<PluginScheduledActionContext>) =>
         libraryVectorBackfill
           ? libraryVectorBackfill(input, context?.schedule && context.signal ? { schedule: context.schedule, signal: context.signal } : undefined)
